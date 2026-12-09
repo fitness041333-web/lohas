@@ -33,153 +33,166 @@ const INITIAL_TEACHERS = [
   { id: '4', name: '張心潔', email: 'xinjie@example.com', defaultRate: 750, passcode: '4444', avatar: 'bg-[#93939B]' }
 ];
 
-// 專屬莫蘭迪色票主題樣式（對應色票 11~20）＋ Vercel 全裝置防左右裁切設定
-const MorandiThemeStyle = () => (
-  <style>{`
-    *, *::before, *::after {
-      box-sizing: border-box;
+// 專屬莫蘭迪色票主題樣式（對應色票 11~20 + Vercel 全裝置左右防裁切保護）
+const MorandiThemeStyle = () => {
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'viewport';
+      document.head.appendChild(meta);
     }
-    html, body, #root {
-      width: 100%;
-      max-width: 100%;
-      overflow-x: hidden;
-      margin: 0;
-      padding: 0;
-    }
-    .morandi-app {
-      --m-11: #999EA2; /* 霧灰藍 */
-      --m-12: #93939B; /* 煙燻紫灰 */
-      --m-13: #CCD2CC; /* 淺鼠尾草灰 */
-      --m-14: #DBD2C9; /* 燕麥暖灰 */
-      --m-15: #976666; /* 磚紅玫瑰 */
-      --m-16: #C09D9B; /* 乾燥玫瑰粉 */
-      --m-17: #BEBEBE; /* 柔霧中灰 */
-      --m-18: #7A848D; /* 深霧霾藍灰 */
-      --m-19: #A9B7AA; /* 莫蘭迪鼠尾草綠 */
-      --m-20: #DBD4C6; /* 暖沙米白 */
-      width: 100%;
-      max-width: 100%;
-      overflow-x: clip;
-      background-color: #F4F1EC !important;
-      color: #42484F !important;
-    }
+    meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0';
+  }, []);
 
-    /* 背景色系（燕麥暖白 / 柔霧灰 / 深霧霾藍） */
-    .morandi-app .bg-white { background-color: #FCFBF9 !important; }
-    .morandi-app .bg-slate-50, .morandi-app .bg-slate-50\\/50, .morandi-app .bg-slate-50\\/70, .morandi-app .bg-slate-50\\/80, .morandi-app .bg-slate-50\\/40 { background-color: #F4F1EC !important; }
-    .morandi-app .bg-slate-100, .morandi-app .bg-slate-100\\/70, .morandi-app .bg-slate-100\\/80 { background-color: #EAE5DD !important; }
-    .morandi-app .bg-slate-200 { background-color: #DBD2C9 !important; }
-    .morandi-app .bg-slate-700 { background-color: #7A848D !important; }
-    .morandi-app .bg-slate-800 { background-color: #6B757E !important; }
-    .morandi-app .bg-slate-900 { background-color: #5C656E !important; }
-    .morandi-app .hover\\:bg-slate-800:hover { background-color: #4E565E !important; }
-    .morandi-app .hover\\:bg-slate-700:hover { background-color: #7A848D !important; }
-    .morandi-app .hover\\:bg-slate-200:hover { background-color: #DBD2C9 !important; }
-    .morandi-app .hover\\:bg-slate-100:hover, .morandi-app .hover\\:bg-slate-100\\/80:hover { background-color: #E3DDD4 !important; }
-    .morandi-app .hover\\:bg-slate-50:hover, .morandi-app .hover\\:bg-slate-50\\/80:hover { background-color: #F0ECE5 !important; }
+  return (
+    <style>{`
+      html, body, #root {
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
+        overflow-x: hidden;
+        box-sizing: border-box;
+      }
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+      .morandi-app {
+        --m-11: #999EA2; /* 霧灰藍 */
+        --m-12: #93939B; /* 煙燻紫灰 */
+        --m-13: #CCD2CC; /* 淺鼠尾草灰 */
+        --m-14: #DBD2C9; /* 燕麥暖灰 */
+        --m-15: #976666; /* 磚紅玫瑰 */
+        --m-16: #C09D9B; /* 乾燥玫瑰粉 */
+        --m-17: #BEBEBE; /* 柔霧中灰 */
+        --m-18: #7A848D; /* 深霧霾藍灰 */
+        --m-19: #A9B7AA; /* 莫蘭迪鼠尾草綠 */
+        --m-20: #DBD4C6; /* 暖沙米白 */
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+        background-color: #F4F1EC !important;
+        color: #42484F !important;
+      }
 
-    /* 文字與邊線色系 */
-    .morandi-app .text-slate-900 { color: #3D434A !important; }
-    .morandi-app .text-slate-800 { color: #4A5158 !important; }
-    .morandi-app .text-slate-700 { color: #5C646C !important; }
-    .morandi-app .text-slate-600 { color: #6E767E !important; }
-    .morandi-app .text-slate-500 { color: #7A848D !important; }
-    .morandi-app .text-slate-400 { color: #999EA2 !important; }
-    .morandi-app .text-slate-300 { color: #DBD4C6 !important; }
-    .morandi-app .border-slate-300 { border-color: #BEBEBE !important; }
-    .morandi-app .border-slate-200, .morandi-app .border-slate-200\\/80 { border-color: #DBD2C9 !important; }
-    .morandi-app .border-slate-100 { border-color: #EAE4DC !important; }
-    .morandi-app .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #EAE4DC !important; }
+      /* 背景色系（燕麥暖白 / 柔霧灰 / 深霧霾藍） */
+      .morandi-app .bg-white { background-color: #FCFBF9 !important; }
+      .morandi-app .bg-slate-50, .morandi-app .bg-slate-50\\/50, .morandi-app .bg-slate-50\\/70, .morandi-app .bg-slate-50\\/80, .morandi-app .bg-slate-50\\/40 { background-color: #F4F1EC !important; }
+      .morandi-app .bg-slate-100, .morandi-app .bg-slate-100\\/70, .morandi-app .bg-slate-100\\/80 { background-color: #EAE5DD !important; }
+      .morandi-app .bg-slate-200 { background-color: #DBD2C9 !important; }
+      .morandi-app .bg-slate-700 { background-color: #7A848D !important; }
+      .morandi-app .bg-slate-800 { background-color: #6B757E !important; }
+      .morandi-app .bg-slate-900 { background-color: #5C656E !important; }
+      .morandi-app .hover\\:bg-slate-800:hover { background-color: #4E565E !important; }
+      .morandi-app .hover\\:bg-slate-700:hover { background-color: #7A848D !important; }
+      .morandi-app .hover\\:bg-slate-200:hover { background-color: #DBD2C9 !important; }
+      .morandi-app .hover\\:bg-slate-100:hover, .morandi-app .hover\\:bg-slate-100\\/80:hover { background-color: #E3DDD4 !important; }
+      .morandi-app .hover\\:bg-slate-50:hover, .morandi-app .hover\\:bg-slate-50\\/80:hover { background-color: #F0ECE5 !important; }
 
-    /* 主色系（霧霾藍灰 #7A848D / #999EA2） */
-    .morandi-app .bg-indigo-600 { background-color: #7A848D !important; }
-    .morandi-app .hover\\:bg-indigo-700:hover { background-color: #656F78 !important; }
-    .morandi-app .bg-indigo-500 { background-color: #999EA2 !important; }
-    .morandi-app .bg-indigo-200 { background-color: #C7CDD2 !important; }
-    .morandi-app .bg-indigo-100 { background-color: #E3E7EA !important; }
-    .morandi-app .bg-indigo-50, .morandi-app .bg-indigo-50\\/50, .morandi-app .bg-indigo-50\\/60, .morandi-app .bg-indigo-50\\/70, .morandi-app .bg-indigo-50\\/80 { background-color: #EEF1F3 !important; }
-    .morandi-app .hover\\:bg-indigo-100:hover { background-color: #DCE1E5 !important; }
-    .morandi-app .hover\\:bg-indigo-50:hover, .morandi-app .hover\\:bg-indigo-50\\/50:hover, .morandi-app .hover\\:bg-indigo-50\\/60:hover { background-color: #E7ECEF !important; }
-    .morandi-app .text-indigo-950, .morandi-app .text-indigo-900 { color: #434C54 !important; }
-    .morandi-app .text-indigo-800, .morandi-app .text-indigo-700, .morandi-app .text-indigo-600 { color: #5E6A75 !important; }
-    .morandi-app .border-indigo-500, .morandi-app .border-indigo-400 { border-color: #7A848D !important; }
-    .morandi-app .border-indigo-300, .morandi-app .border-indigo-200 { border-color: #B8C0C7 !important; }
-    .morandi-app .border-indigo-100 { border-color: #D5DCE1 !important; }
-    .morandi-app .ring-indigo-100 { --tw-ring-color: #DDE3E7 !important; }
-    .morandi-app .ring-indigo-400 { --tw-ring-color: #999EA2 !important; }
-    .morandi-app .accent-indigo-600 { accent-color: #7A848D !important; }
+      /* 文字與邊線色系 */
+      .morandi-app .text-slate-900 { color: #3D434A !important; }
+      .morandi-app .text-slate-800 { color: #4A5158 !important; }
+      .morandi-app .text-slate-700 { color: #5C646C !important; }
+      .morandi-app .text-slate-600 { color: #6E767E !important; }
+      .morandi-app .text-slate-500 { color: #7A848D !important; }
+      .morandi-app .text-slate-400 { color: #999EA2 !important; }
+      .morandi-app .text-slate-300 { color: #DBD4C6 !important; }
+      .morandi-app .border-slate-300 { border-color: #BEBEBE !important; }
+      .morandi-app .border-slate-200, .morandi-app .border-slate-200\\/80 { border-color: #DBD2C9 !important; }
+      .morandi-app .border-slate-100 { border-color: #EAE4DC !important; }
+      .morandi-app .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #EAE4DC !important; }
 
-    /* 成功 / 空堂 / 已確認（鼠尾草綠 #A9B7AA / #CCD2CC） */
-    .morandi-app .bg-emerald-600 { background-color: #7D907F !important; }
-    .morandi-app .hover\\:bg-emerald-700:hover { background-color: #6B7D6D !important; }
-    .morandi-app .bg-emerald-100 { background-color: #CCD2CC !important; }
-    .morandi-app .bg-emerald-50, .morandi-app .bg-emerald-50\\/70, .morandi-app .bg-emerald-50\\/40, .morandi-app .bg-emerald-50\\/35, .morandi-app .bg-emerald-50\\/20 { background-color: #EBF0EB !important; }
-    .morandi-app .hover\\:bg-emerald-100:hover { background-color: #CCD2CC !important; }
-    .morandi-app .hover\\:bg-emerald-50:hover { background-color: #E2E9E2 !important; }
-    .morandi-app .text-emerald-800, .morandi-app .text-emerald-700 { color: #4E6050 !important; }
-    .morandi-app .text-emerald-400 { color: #A9B7AA !important; }
-    .morandi-app .border-emerald-300, .morandi-app .border-emerald-200, .morandi-app .border-emerald-200\\/80 { border-color: #A9B7AA !important; }
-    .morandi-app .border-emerald-100, .morandi-app .border-emerald-100\\/80 { border-color: #CCD2CC !important; }
-    .morandi-app .accent-emerald-600 { accent-color: #7D907F !important; }
+      /* 主色系（霧霾藍灰 #7A848D / #999EA2） */
+      .morandi-app .bg-indigo-600 { background-color: #7A848D !important; }
+      .morandi-app .hover\\:bg-indigo-700:hover { background-color: #656F78 !important; }
+      .morandi-app .bg-indigo-500 { background-color: #999EA2 !important; }
+      .morandi-app .bg-indigo-200 { background-color: #C7CDD2 !important; }
+      .morandi-app .bg-indigo-100 { background-color: #E3E7EA !important; }
+      .morandi-app .bg-indigo-50, .morandi-app .bg-indigo-50\\/50, .morandi-app .bg-indigo-50\\/60, .morandi-app .bg-indigo-50\\/70, .morandi-app .bg-indigo-50\\/80 { background-color: #EEF1F3 !important; }
+      .morandi-app .hover\\:bg-indigo-100:hover { background-color: #DCE1E5 !important; }
+      .morandi-app .hover\\:bg-indigo-50:hover, .morandi-app .hover\\:bg-indigo-50\\/50:hover, .morandi-app .hover\\:bg-indigo-50\\/60:hover { background-color: #E7ECEF !important; }
+      .morandi-app .text-indigo-950, .morandi-app .text-indigo-900 { color: #434C54 !important; }
+      .morandi-app .text-indigo-800, .morandi-app .text-indigo-700, .morandi-app .text-indigo-600 { color: #5E6A75 !important; }
+      .morandi-app .border-indigo-500, .morandi-app .border-indigo-400 { border-color: #7A848D !important; }
+      .morandi-app .border-indigo-300, .morandi-app .border-indigo-200 { border-color: #B8C0C7 !important; }
+      .morandi-app .border-indigo-100 { border-color: #D5DCE1 !important; }
+      .morandi-app .ring-indigo-100 { --tw-ring-color: #DDE3E7 !important; }
+      .morandi-app .ring-indigo-400 { --tw-ring-color: #999EA2 !important; }
+      .morandi-app .accent-indigo-600 { accent-color: #7A848D !important; }
 
-    /* 警示 / 假日 / 刪除（磚紅玫瑰 #976666 / 乾燥玫瑰 #C09D9B） */
-    .morandi-app .bg-rose-600 { background-color: #976666 !important; }
-    .morandi-app .hover\\:bg-rose-700:hover { background-color: #7F5353 !important; }
-    .morandi-app .bg-rose-100, .morandi-app .bg-rose-100\\/70, .morandi-app .bg-rose-100\\/80 { background-color: #EBDADA !important; }
-    .morandi-app .bg-rose-50, .morandi-app .bg-rose-50\\/70, .morandi-app .bg-rose-50\\/50 { background-color: #F6ECEB !important; }
-    .morandi-app .hover\\:bg-rose-100:hover, .morandi-app .hover\\:bg-rose-100\\/80:hover { background-color: #E4CDCB !important; }
-    .morandi-app .hover\\:bg-rose-50:hover { background-color: #F2E4E3 !important; }
-    .morandi-app .text-rose-800, .morandi-app .text-rose-700, .morandi-app .text-rose-600, .morandi-app .text-rose-500 { color: #8A5757 !important; }
-    .morandi-app .hover\\:text-rose-600:hover { color: #976666 !important; }
-    .morandi-app .border-rose-300, .morandi-app .border-rose-200 { border-color: #C09D9B !important; }
-    .morandi-app .accent-rose-600 { accent-color: #976666 !important; }
+      /* 成功 / 空堂 / 已確認（鼠尾草綠 #A9B7AA / #CCD2CC） */
+      .morandi-app .bg-emerald-600 { background-color: #7D907F !important; }
+      .morandi-app .hover\\:bg-emerald-700:hover { background-color: #6B7D6D !important; }
+      .morandi-app .bg-emerald-100 { background-color: #CCD2CC !important; }
+      .morandi-app .bg-emerald-50, .morandi-app .bg-emerald-50\\/70, .morandi-app .bg-emerald-50\\/40, .morandi-app .bg-emerald-50\\/35, .morandi-app .bg-emerald-50\\/20 { background-color: #EBF0EB !important; }
+      .morandi-app .hover\\:bg-emerald-100:hover { background-color: #CCD2CC !important; }
+      .morandi-app .hover\\:bg-emerald-50:hover { background-color: #E2E9E2 !important; }
+      .morandi-app .text-emerald-800, .morandi-app .text-emerald-700 { color: #4E6050 !important; }
+      .morandi-app .text-emerald-400 { color: #A9B7AA !important; }
+      .morandi-app .border-emerald-300, .morandi-app .border-emerald-200, .morandi-app .border-emerald-200\\/80 { border-color: #A9B7AA !important; }
+      .morandi-app .border-emerald-100, .morandi-app .border-emerald-100\\/80 { border-color: #CCD2CC !important; }
+      .morandi-app .accent-emerald-600 { accent-color: #7D907F !important; }
 
-    /* 代墊 / 待審核 / 提醒（暖沙米白 #DBD4C6 / 燕麥暖灰 #DBD2C9） */
-    .morandi-app .bg-amber-600, .morandi-app .bg-amber-500 { background-color: #A9957E !important; }
-    .morandi-app .hover\\:bg-amber-700:hover { background-color: #927E68 !important; }
-    .morandi-app .bg-amber-400 { background-color: #C4B39D !important; }
-    .morandi-app .bg-amber-100 { background-color: #DBD4C6 !important; }
-    .morandi-app .bg-amber-50, .morandi-app .bg-amber-50\\/40 { background-color: #F4EFE6 !important; }
-    .morandi-app .hover\\:bg-amber-200:hover { background-color: #CFC6B6 !important; }
-    .morandi-app .hover\\:bg-amber-100:hover { background-color: #E3DBCD !important; }
-    .morandi-app .hover\\:bg-amber-50:hover { background-color: #EFE9DE !important; }
-    .morandi-app .text-amber-900, .morandi-app .text-amber-800, .morandi-app .text-amber-700, .morandi-app .text-amber-600 { color: #6F5E4B !important; }
-    .morandi-app .border-amber-300, .morandi-app .border-amber-200 { border-color: #CBBFAF !important; }
-    .morandi-app .border-amber-100 { border-color: #DBD4C6 !important; }
-    .morandi-app .accent-amber-600 { accent-color: #9E8A74 !important; }
+      /* 警示 / 假日 / 刪除（磚紅玫瑰 #976666 / 乾燥玫瑰 #C09D9B） */
+      .morandi-app .bg-rose-600 { background-color: #976666 !important; }
+      .morandi-app .hover\\:bg-rose-700:hover { background-color: #7F5353 !important; }
+      .morandi-app .bg-rose-100, .morandi-app .bg-rose-100\\/70, .morandi-app .bg-rose-100\\/80 { background-color: #EBDADA !important; }
+      .morandi-app .bg-rose-50, .morandi-app .bg-rose-50\\/70, .morandi-app .bg-rose-50\\/50 { background-color: #F6ECEB !important; }
+      .morandi-app .hover\\:bg-rose-100:hover, .morandi-app .hover\\:bg-rose-100\\/80:hover { background-color: #E4CDCB !important; }
+      .morandi-app .hover\\:bg-rose-50:hover { background-color: #F2E4E3 !important; }
+      .morandi-app .text-rose-800, .morandi-app .text-rose-700, .morandi-app .text-rose-600, .morandi-app .text-rose-500 { color: #8A5757 !important; }
+      .morandi-app .hover\\:text-rose-600:hover { color: #976666 !important; }
+      .morandi-app .border-rose-300, .morandi-app .border-rose-200 { border-color: #C09D9B !important; }
+      .morandi-app .accent-rose-600 { accent-color: #976666 !important; }
 
-    /* Bonus / 重訓重點色（煙燻紫灰 #93939B） */
-    .morandi-app .bg-purple-600 { background-color: #84848F !important; }
-    .morandi-app .hover\\:bg-purple-700:hover { background-color: #70707A !important; }
-    .morandi-app .bg-purple-100 { background-color: #E4E4EA !important; }
-    .morandi-app .bg-purple-50, .morandi-app .bg-purple-50\\/70 { background-color: #F1F1F5 !important; }
-    .morandi-app .hover\\:bg-purple-100:hover { background-color: #DCDBE3 !important; }
-    .morandi-app .text-purple-900, .morandi-app .text-purple-800, .morandi-app .text-purple-700, .morandi-app .text-purple-600, .morandi-app .text-purple-500 { color: #5E5E69 !important; }
-    .morandi-app .border-purple-200, .morandi-app .border-purple-100 { border-color: #C7C7CF !important; }
+      /* 代墊 / 待審核 / 提醒（暖沙米白 #DBD4C6 / 燕麥暖灰 #DBD2C9） */
+      .morandi-app .bg-amber-600, .morandi-app .bg-amber-500 { background-color: #A9957E !important; }
+      .morandi-app .hover\\:bg-amber-700:hover { background-color: #927E68 !important; }
+      .morandi-app .bg-amber-400 { background-color: #C4B39D !important; }
+      .morandi-app .bg-amber-100 { background-color: #DBD4C6 !important; }
+      .morandi-app .bg-amber-50, .morandi-app .bg-amber-50\\/40 { background-color: #F4EFE6 !important; }
+      .morandi-app .hover\\:bg-amber-200:hover { background-color: #CFC6B6 !important; }
+      .morandi-app .hover\\:bg-amber-100:hover { background-color: #E3DBCD !important; }
+      .morandi-app .hover\\:bg-amber-50:hover { background-color: #EFE9DE !important; }
+      .morandi-app .text-amber-900, .morandi-app .text-amber-800, .morandi-app .text-amber-700, .morandi-app .text-amber-600 { color: #6F5E4B !important; }
+      .morandi-app .border-amber-300, .morandi-app .border-amber-200 { border-color: #CBBFAF !important; }
+      .morandi-app .border-amber-100 { border-color: #DBD4C6 !important; }
+      .morandi-app .accent-amber-600 { accent-color: #9E8A74 !important; }
 
-    /* 醒目日曆：國定假日 / 公休停課專用斜紋玫瑰底色 */
-    .morandi-app .morandi-holiday-cell {
-      background-color: #EBDADA !important;
-      background-image: repeating-linear-gradient(
-        -45deg,
-        rgba(151, 102, 102, 0.08),
-        rgba(151, 102, 102, 0.08) 6px,
-        rgba(255, 255, 255, 0.28) 6px,
-        rgba(255, 255, 255, 0.28) 12px
-      ) !important;
-      border-color: #976666 !important;
-    }
-    .morandi-app .morandi-holiday-cell:hover {
-      background-color: #E4CDCB !important;
-    }
+      /* Bonus / 重訓重點色（煙燻紫灰 #93939B） */
+      .morandi-app .bg-purple-600 { background-color: #84848F !important; }
+      .morandi-app .hover\\:bg-purple-700:hover { background-color: #70707A !important; }
+      .morandi-app .bg-purple-100 { background-color: #E4E4EA !important; }
+      .morandi-app .bg-purple-50, .morandi-app .bg-purple-50\\/70 { background-color: #F1F1F5 !important; }
+      .morandi-app .hover\\:bg-purple-100:hover { background-color: #DCDBE3 !important; }
+      .morandi-app .text-purple-900, .morandi-app .text-purple-800, .morandi-app .text-purple-700, .morandi-app .text-purple-600, .morandi-app .text-purple-500 { color: #5E5E69 !important; }
+      .morandi-app .border-purple-200, .morandi-app .border-purple-100 { border-color: #C7C7CF !important; }
 
-    /* 細緻捲軸 */
-    .morandi-app ::-webkit-scrollbar { width: 6px; height: 6px; }
-    .morandi-app ::-webkit-scrollbar-track { background: #EFECE6; border-radius: 999px; }
-    .morandi-app ::-webkit-scrollbar-thumb { background: #BEBEBE; border-radius: 999px; }
-    .morandi-app ::-webkit-scrollbar-thumb:hover { background: #999EA2; }
-  `}</style>
-);
+      /* 醒目日曆：國定假日 / 公休停課專用斜紋玫瑰底色 */
+      .morandi-app .morandi-holiday-cell {
+        background-color: #EBDADA !important;
+        background-image: repeating-linear-gradient(
+          -45deg,
+          rgba(151, 102, 102, 0.08),
+          rgba(151, 102, 102, 0.08) 6px,
+          rgba(255, 255, 255, 0.28) 6px,
+          rgba(255, 255, 255, 0.28) 12px
+        ) !important;
+        border-color: #976666 !important;
+      }
+      .morandi-app .morandi-holiday-cell:hover {
+        background-color: #E4CDCB !important;
+      }
+
+      /* 細緻捲軸 */
+      .morandi-app ::-webkit-scrollbar { width: 6px; height: 6px; }
+      .morandi-app ::-webkit-scrollbar-track { background: #EFECE6; border-radius: 999px; }
+      .morandi-app ::-webkit-scrollbar-thumb { background: #BEBEBE; border-radius: 999px; }
+      .morandi-app ::-webkit-scrollbar-thumb:hover { background: #999EA2; }
+    `}</style>
+  );
+};
 
 const INITIAL_ADMINS = [
   { id: 'admin_1', name: '高級管理員', username: 'admin', password: '123', isSuper: true }
@@ -228,6 +241,7 @@ const formatDateLocal = (date) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+// 安全解析 YYYY-MM-DD 為本地日期，避免跨時區位移
 const parseLocalDate = (dateStr) => {
   const parts = String(dateStr || '').split('-').map(Number);
   if (parts.length === 3 && !parts.some(isNaN)) {
@@ -271,6 +285,7 @@ const timeToSlotRange = (startTime, endTime) => {
   return { sMins, eMins, indices };
 };
 
+// 統一由 slotIndices 精準還原起迄時間與時數（避免結束時間索引少算半小時）
 const getSlotStartEnd = (slotIndices) => {
   if (!Array.isArray(slotIndices) || slotIndices.length === 0) {
     return { startTime: '09:00', endTime: '10:00', hours: 1 };
@@ -285,6 +300,7 @@ const getSlotStartEnd = (slotIndices) => {
   };
 };
 
+// 階梯式獎金級距計算（0.5 四捨五入取整數）
 const getBonusRateByHours = (rawHours) => {
   const roundedHours = Math.round(Number(rawHours) || 0);
   if (roundedHours >= 71) return { rate: 0.16, label: '16%', roundedHours };
@@ -295,6 +311,51 @@ const getBonusRateByHours = (rawHours) => {
   return { rate: 0, label: '0%', roundedHours };
 };
 
+// 標準化課程名稱（統一全形/半形英數、移除多餘空白與大小寫差異）
+const normalizeCourseKey = (str) => {
+  return String(str || '')
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\u3000/g, ' ')
+    .replace(/\s+/g, '')
+    .toLowerCase()
+    .trim();
+};
+
+// 智慧比對開課專案：支援完全相符、全半形/空白容錯，以及主專案前綴自動對應子班別（如「永春」自動對應「永春B / 永春C / 永春D」）
+const findMatchingCourse = (courseList, rawReason) => {
+  const cleanReason = String(rawReason || '').trim();
+  if (!cleanReason || !Array.isArray(courseList) || courseList.length === 0) return null;
+
+  // 1. 優先完全相符
+  const exact = courseList.find(c => String(c.name || '').trim() === cleanReason);
+  if (exact) return exact;
+
+  // 2. 全形/半形、大小寫與空白容錯相符（例如「永春Ｂ」與「永春B」）
+  const normReason = normalizeCourseKey(cleanReason);
+  if (!normReason) return null;
+  const normExact = courseList.find(c => normalizeCourseKey(c.name) === normReason);
+  if (normExact) return normExact;
+
+  // 3. 主專案前綴對應子班別（例如開課專案建「永春」或「永春班」，自動對應課表的「永春B」「永春C」「永春D」）
+  let bestMatch = null;
+  let bestLen = 0;
+  courseList.forEach(c => {
+    const normC = normalizeCourseKey(c.name);
+    if (!normC) return;
+    const baseC = normC.replace(/(班|專案|課程)$/, '');
+    const candidates = [normC, baseC].filter(k => k.length >= 2);
+    candidates.forEach(prefix => {
+      if (normReason.startsWith(prefix) && prefix.length > bestLen) {
+        bestMatch = c;
+        bestLen = prefix.length;
+      }
+    });
+  });
+
+  return bestMatch;
+};
+
+// 動態產生薪資發放確認罐頭訊息（自動推算下個月 5 號撥款）
 const buildSalaryAnnouncementText = (monthStr) => {
   const parts = String(monthStr || getCurrentMonthStr()).split('-');
   const year = parseInt(parts[0], 10) || new Date().getFullYear();
@@ -310,6 +371,7 @@ const buildSalaryAnnouncementText = (monthStr) => {
   ].join('\n');
 };
 
+// 相容 iframe 的安全複製工具
 const safeCopyText = (text) => {
   try {
     const textarea = document.createElement('textarea');
@@ -328,6 +390,7 @@ const safeCopyText = (text) => {
   }
 };
 
+// 依開課區間與多時段生成所有預計上課日期
 const generateCourseOccurrenceList = (startDate, endDate, timeSlots) => {
   if (!startDate || !endDate || !Array.isArray(timeSlots) || timeSlots.length === 0) return [];
   const startD = parseLocalDate(startDate);
@@ -358,6 +421,7 @@ const generateCourseOccurrenceList = (startDate, endDate, timeSlots) => {
   return list;
 };
 
+// 依週一～週六每日獨立時段與預設老師，產出整期線上課日期清單（週日自動不排課）
 const generateOnlineTermItems = (startDateStr, totalSessions, daySchedules, skipHolidays, holidayLookupFn) => {
   const targetCount = Math.max(1, Math.min(120, Number(totalSessions) || 1));
   const startD = new Date(startDateStr);
@@ -386,6 +450,7 @@ const generateOnlineTermItems = (startDateStr, totalSessions, daySchedules, skip
   return items;
 };
 
+// 解析批次貼上的停課日期清單（支援單日 YYYY/MM/DD、YYYY-MM-DD 及連假區間 ~ / 至 / 到）
 const parseBulkHolidayText = (rawText, defaultName = '公休停課') => {
   const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const resultMap = {};
@@ -536,6 +601,7 @@ export default function App() {
   const [selectedPayrollMonth, setSelectedPayrollMonth] = useState(getCurrentMonthStr());
   const [payrollFilterPerson, setPayrollFilterPerson] = useState('ALL');
   const [payrollFilterProject, setPayrollFilterProject] = useState('ALL');
+  const [cat2SortBy, setCat2SortBy] = useState('teacher'); // 'teacher' | 'course'
   const [statementModal, setStatementModal] = useState({ isOpen: false, personName: '' });
   const [debugModalOpen, setDebugModalOpen] = useState(false);
   const [debugCourseMapping, setDebugCourseMapping] = useState({});
@@ -633,18 +699,6 @@ export default function App() {
   // 3. Firebase 認證與資料即時監聽
   // ==========================================
   useEffect(() => {
-    if (typeof document !== 'undefined') {
-      let metaViewport = document.querySelector('meta[name="viewport"]');
-      if (!metaViewport) {
-        metaViewport = document.createElement('meta');
-        metaViewport.setAttribute('name', 'viewport');
-        document.head.appendChild(metaViewport);
-      }
-      metaViewport.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
-    }
-  }, []);
-
-  useEffect(() => {
     const initAuth = async () => {
       try {
         await signInAnonymously(auth);
@@ -737,6 +791,7 @@ export default function App() {
     };
   }, [fbUser]);
 
+  // 切換月份時，自動產生設定為「每月自動跳出」的固定薪資/代墊款
   useEffect(() => {
     if (!fbUser || currentUser?.role !== 'admin' || payrollTemplates.length === 0) return;
     const monthlyTemplates = payrollTemplates.filter(t => Boolean(t.autoGenerateMonthly));
@@ -1132,8 +1187,8 @@ export default function App() {
       const teacherName = teacher?.name || '未知老師';
       const courseName = String(ev.reason || '一般課程').trim();
       const key = `${ev.teacherId}__${courseName}`;
-      const matchedCourse = courses.find(c => String(c.name || '').trim() === courseName);
-      const matchedPtGroup = ptGroups.find(g => String(g.name || '').trim() === courseName);
+      const matchedCourse = findMatchingCourse(courses, courseName);
+      const matchedPtGroup = ptGroups.find(g => normalizeCourseKey(g.name) === normalizeCourseKey(courseName));
       const isPtCourse = Boolean(matchedPtGroup) || courseName.includes('重訓') || courseName.toUpperCase().includes('PT');
 
       const hourlyRate = (matchedCourse && matchedCourse.hasCustomRate)
@@ -1198,6 +1253,7 @@ export default function App() {
     showAlert(`已完成 ${selectedPayrollMonth} 教課費結算！已自動清理 ${oldScheduleRecords.length} 筆舊有／重複結算紀錄，更新 ${newlyCreatedRecords.length} 筆最新教課明細，並同步核算 ${bonusCount} 位達標老師的階梯 Bonus。${anomalyWarning}`);
   };
 
+  // 重訓組別儲存並同步每堂課費 + 每堂獨立場地費至對應月份薪資
   const handleSavePtGroup = async (e) => {
     e.preventDefault();
     if (!ptModal.name.trim() || !ptModal.teacherId) return showAlert('請填寫組別名稱並選擇負責教練。');
@@ -1294,6 +1350,7 @@ export default function App() {
     showAlert(`已儲存「${payload.name}」，並自動同步 ${normalizedSessions.filter(s => s.date).length} 堂已上課紀錄與場地費至教練薪資明細！`);
   };
 
+  // 刪除開課專案
   const handleConfirmDeleteCourse = async () => {
     const targetCourse = deleteCourseModal.course;
     if (!targetCourse) return;
@@ -1434,6 +1491,7 @@ export default function App() {
     });
   }, [payrollRecords, selectedPayrollMonth, teachers, payrollConfirmations]);
 
+  // 資料對帳與未分類自動偵錯引擎
   const reconciliationReport = useMemo(() => {
     const monthApprovedEvents = events.filter(
       ev => String(ev?.date || '').startsWith(selectedPayrollMonth) &&
@@ -1441,15 +1499,14 @@ export default function App() {
         ev?.status === 'approved'
     );
     const monthAllPayroll = payrollRecords.filter(r => r.month === selectedPayrollMonth);
-    const courseNameSet = new Set(courses.map(c => String(c.name || '').trim()));
-    const ptGroupNameSet = new Set(ptGroups.map(g => String(g.name || '').trim()));
+    const ptGroupNameSet = new Set(ptGroups.map(g => normalizeCourseKey(g.name)));
 
     const unmatchedMap = {};
     monthApprovedEvents.forEach(ev => {
       const cName = String(ev.reason || '一般課程').trim();
       if (cName.includes('線上')) return;
-      const matchedInCourses = courseNameSet.has(cName);
-      const matchedInPt = ptGroupNameSet.has(cName);
+      const matchedInCourses = Boolean(findMatchingCourse(courses, cName));
+      const matchedInPt = ptGroupNameSet.has(normalizeCourseKey(cName));
       if (!matchedInCourses && !matchedInPt) {
         if (!unmatchedMap[cName]) {
           unmatchedMap[cName] = {
@@ -1520,7 +1577,7 @@ export default function App() {
     const durationAnomalies = [];
     let dismissedDurationCount = 0;
     Object.entries(courseEventsMap).forEach(([courseName, evList]) => {
-      const matchedCourse = courses.find(c => String(c.name || '').trim() === courseName);
+      const matchedCourse = findMatchingCourse(courses, courseName);
       const configuredDurations = new Set();
       if (matchedCourse && Array.isArray(matchedCourse.timeSlots)) {
         matchedCourse.timeSlots.forEach(slot => {
@@ -1594,6 +1651,7 @@ export default function App() {
     };
   }, [events, courses, payrollRecords, ptGroups, teachers, projectTags, selectedPayrollMonth, dismissedAnomalyKeys]);
 
+  // 產出個人對帳單文字
   const buildPersonalStatementText = (summary) => {
     const header = buildSalaryAnnouncementText(selectedPayrollMonth);
     const unpaidCat0 = summary.records.filter(r => r.category === '0' && r.paidStatus !== 'paid');
@@ -1693,9 +1751,9 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="morandi-app min-h-screen bg-slate-100 flex items-center justify-center p-3 sm:p-4">
+      <div className="morandi-app min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <MorandiThemeStyle />
-        <div className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-md w-full p-5 sm:p-8 space-y-6">
+        <div className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-md w-full p-6 sm:p-8 space-y-6">
           <div className="text-center space-y-2">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
               <CalendarDays size={24} />
@@ -1751,7 +1809,7 @@ export default function App() {
                 🔑 提示：登入密碼為您的「身分證後四碼」
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
               {teachers.map(t => (
                 <button
                   key={t.id}
@@ -1759,7 +1817,7 @@ export default function App() {
                   onClick={() => {
                     setTeacherLoginModal({ isOpen: true, teacher: t, password: '', error: '' });
                   }}
-                  className="min-w-0 p-2.5 sm:p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 flex items-center gap-2 text-left transition-all"
+                  className="p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 flex items-center gap-2.5 text-left transition-all"
                 >
                   <span className={`w-7 h-7 rounded-lg ${t.avatar || 'bg-slate-700'} text-white text-xs font-black flex items-center justify-center shrink-0`}>
                     {String(t.name || '?')[0]}
@@ -1912,7 +1970,7 @@ export default function App() {
           const { startTime, endTime, hours } = getSlotStartEnd(ev.slotIndices);
           const { sMins, eMins } = timeToSlotRange(startTime, endTime);
           const teacher = teachers.find(t => String(t.id) === String(ev.teacherId));
-          const matchedCourse = courses.find(c => String(c.name || '').trim() === String(ev.reason || '').trim());
+          const matchedCourse = findMatchingCourse(courses, ev.reason);
           let liveState = 'upcoming';
           if (ev.date < todayStr) liveState = 'finished';
           else if (ev.date > todayStr) liveState = 'upcoming';
@@ -1953,8 +2011,8 @@ export default function App() {
       });
 
       return (
-        <div className="space-y-4 w-full min-w-0">
-          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
                 {[
@@ -1979,7 +2037,7 @@ export default function App() {
                 <button type="button" onClick={() => shiftOverviewDate(-1)} className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50">
                   <ChevronLeft size={15} />
                 </button>
-                <span className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-black text-slate-800 min-w-[140px] text-center">
+                <span className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-black text-slate-800 min-w-[130px] text-center">
                   {rangeLabel}
                 </span>
                 <button type="button" onClick={() => setOverviewDate(new Date())} className="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-xl text-xs font-bold">
@@ -2043,14 +2101,14 @@ export default function App() {
                 const hol = getHolidayName(group.date);
                 return (
                   <div key={group.date} className={`bg-white rounded-2xl border overflow-hidden shadow-2xs ${hol ? 'border-rose-300' : 'border-slate-200'}`}>
-                    <div className={`px-4 sm:px-5 py-3 border-b flex flex-wrap justify-between items-center gap-2 ${
+                    <div className={`px-4 sm:px-5 py-3 border-b flex justify-between items-center ${
                       hol
                         ? 'morandi-holiday-cell border-rose-300'
                         : isTodayGroup
                           ? 'bg-indigo-50/80 border-slate-200'
                           : 'bg-slate-50/70 border-slate-200'
                     }`}>
-                      <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
                         <span className={`text-sm font-black ${hol ? 'text-rose-800' : 'text-slate-900'}`}>
                           {group.date} (週{DAY_LABELS[dObj.getDay()]})
                         </span>
@@ -2132,15 +2190,15 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-4">
+      <div className="w-full max-w-7xl mx-auto space-y-4">
         {isAdmin && (
-          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 space-y-3 shadow-2xs w-full min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-slate-100 pb-3">
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
                 <button
                   type="button"
                   onClick={() => setScheduleViewMode('weekly')}
-                  className={`px-3.5 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 ${
                     scheduleViewMode === 'weekly' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -2149,7 +2207,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setScheduleViewMode('overview')}
-                  className={`px-3.5 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 ${
                     scheduleViewMode === 'overview' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -2224,15 +2282,15 @@ export default function App() {
         {isAdmin && scheduleViewMode === 'overview' ? (
           renderCourseOverviewBoard()
         ) : activeTeachers.length > 0 ? (
-          <div className="bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs w-full min-w-0">
+          <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
             {(() => {
               const weekHolidays = weekDays
                 .map(d => ({ ...d, holName: getHolidayName(d.dateStr) }))
                 .filter(d => Boolean(d.holName));
               if (weekHolidays.length === 0) return null;
               return (
-                <div className="mb-3 px-3 sm:px-4 py-2.5 rounded-xl bg-rose-100 border-2 border-rose-300 flex flex-wrap items-center justify-between gap-2 text-xs w-full">
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 font-black text-rose-800">
+                <div className="px-3.5 py-2.5 rounded-xl bg-rose-100 border-2 border-rose-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-black text-rose-800">
                     <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px]">🏮 本週放假停課提醒</span>
                     <span>本週共有 {weekHolidays.length} 天國定假日／公休停課日：</span>
                   </div>
@@ -2247,7 +2305,7 @@ export default function App() {
               );
             })()}
 
-            <div className="flex flex-wrap justify-between items-center gap-3 mb-4 w-full">
+            <div className="flex flex-wrap justify-between items-center gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 {isMultiTeacherMode ? (
                   <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white font-black flex items-center justify-center text-sm shrink-0">
@@ -2259,7 +2317,7 @@ export default function App() {
                   </div>
                 )}
                 <div className="min-w-0">
-                  <h2 className="text-sm sm:text-base font-black text-slate-900 break-words">
+                  <h2 className="text-base font-black text-slate-900 break-words">
                     {isMultiTeacherMode
                       ? `多位老師整合課表（${activeTeachers.map(t => t.name).join('、')}）`
                       : `${singleTeacher.name} 的每週課表`}
@@ -2303,10 +2361,10 @@ export default function App() {
             </div>
 
             <div className="w-full overflow-x-auto pb-1">
-              <table className="w-full min-w-[680px] border-separate border-spacing-1">
+              <table className="w-full min-w-[700px] border-separate border-spacing-1">
                 <thead>
                   <tr>
-                    <th className="w-16 text-[11px] font-bold text-slate-400 py-2 sticky left-0 z-10 bg-white">時間</th>
+                    <th className="w-16 text-[11px] font-bold text-slate-400 py-2 sticky left-0 bg-white z-10">時間</th>
                     {weekDays.map(d => {
                       const hol = getHolidayName(d.dateStr);
                       const isToday = d.dateStr === formatDateLocal(new Date());
@@ -2340,7 +2398,7 @@ export default function App() {
                 <tbody>
                   {TIMES.map((time, slotIndex) => (
                     <tr key={time}>
-                      <td className="text-center text-[11px] font-semibold text-slate-500 align-top pt-1.5 leading-tight sticky left-0 z-10 bg-white">
+                      <td className="text-center text-[11px] font-semibold text-slate-500 align-top pt-1.5 leading-tight sticky left-0 bg-white z-10">
                         <div>{time}</div>
                         <div className="text-[9px] text-slate-300 font-normal">~{END_TIMES[slotIndex + 1]}</div>
                       </td>
@@ -2500,7 +2558,7 @@ export default function App() {
     );
   };
 
-  // --- 視圖 2：線上課月曆（支援拖曳排課、拖曳換老師、一鍵排整期，週日不排課） ---
+  // --- 視圖 2：線上課月曆 ---
   const renderCalendarView = () => {
     const year = calendarMonth.getFullYear();
     const month = calendarMonth.getMonth();
@@ -2581,8 +2639,8 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-4">
-        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+      <div className="w-full max-w-7xl mx-auto space-y-4">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Calendar size={18} className="text-indigo-600" />
@@ -2634,7 +2692,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 本月放假停課日醒目提示條 */}
         {monthHolidays.length > 0 && (
           <div className="bg-rose-100 border-2 border-rose-300 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-black text-rose-800">
@@ -2651,11 +2708,10 @@ export default function App() {
           </div>
         )}
 
-        {/* 管理員專屬：講師拖曳排課工具列 */}
         {isAdmin && (
-          <div className="bg-white p-4 rounded-2xl border border-indigo-100 shadow-2xs space-y-3">
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-indigo-100 shadow-2xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-bold text-slate-800 flex items-center gap-2">
+              <div className="font-bold text-slate-800 flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100">拖曳排課區</span>
                 <span className="text-slate-500 font-medium">將下方老師卡片「拖曳」至週一～週六格子即可排課；拖曳到既有課程上可直接替換老師！</span>
               </div>
@@ -2721,8 +2777,8 @@ export default function App() {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto w-full">
-          <div className="min-w-[680px] md:min-w-0 w-full">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <div className="min-w-[680px]">
             <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-200 text-center py-2.5 text-xs font-bold text-slate-600">
               {DAY_LABELS.map((l, idx) => (
                 <div key={l} className={idx === 0 ? 'text-slate-400' : ''}>
@@ -2913,9 +2969,15 @@ export default function App() {
       : null;
 
     const todayStr = formatDateLocal(new Date());
+    const isEventLinkedToCourse = (ev, targetCourse) => {
+      if (!ev || ev.type !== 'course' || !targetCourse) return false;
+      const matched = findMatchingCourse(courses, ev.reason);
+      if (matched) return String(matched.id) === String(targetCourse.id);
+      return String(ev.reason || '').trim() === String(targetCourse.name || '').trim();
+    };
     const linkedEventsForDetail = activeCourseDetail
       ? events
-          .filter(ev => String(ev.reason || '').trim() === String(activeCourseDetail.name || '').trim() && ev.type === 'course')
+          .filter(ev => isEventLinkedToCourse(ev, activeCourseDetail))
           .sort((a, b) => String(a.date).localeCompare(String(b.date)))
       : [];
     const upcomingEventsForDetail = linkedEventsForDetail.filter(ev => String(ev.date || '') >= todayStr);
@@ -2933,7 +2995,8 @@ export default function App() {
           const d = new Date(ev.date);
           const tName = teachers.find(t => String(t.id) === String(ev.teacherId))?.name || '未指派';
           const { startTime: startT, endTime: endT } = getSlotStartEnd(ev.slotIndices);
-          return `${String(i + 1).padStart(2, '0')}. ${ev.date} (週${DAY_LABELS[d.getDay()]}) ${startT}~${endT}｜講師：${tName}`;
+          const subLabel = String(ev.reason || '').trim() !== String(course.name || '').trim() ? ` [${ev.reason}]` : '';
+          return `${String(i + 1).padStart(2, '0')}. ${ev.date} (週${DAY_LABELS[d.getDay()]}) ${startT}~${endT}${subLabel}｜講師：${tName}`;
         }) : ['（目前尚無符合此範圍的上課日期）']),
         `------------------------------------`,
         `如有任何時間調整需求，歡迎隨時與我們聯繫！`
@@ -2942,11 +3005,11 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
+      <div className="w-full max-w-7xl mx-auto space-y-5">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h2 className="text-xl font-black text-slate-900">開課專案管理清單</h2>
-            <p className="text-xs text-slate-500 mt-0.5">支援多時段與多位授課老師、排課預覽停課勾選，以及一鍵產出單位專用課表明細</p>
+            <p className="text-xs text-slate-500 mt-0.5">支援多時段與多位授課老師、主專案自動對應子班別（如「永春」對應「永春B/C/D」），以及一鍵產出單位專用課表明細</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
@@ -2989,7 +3052,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 專案分類膠囊 + 搜尋 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {['ALL', ...projectTags].map(tag => (
@@ -3025,7 +3087,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 左側卡片 + 右側排課連動明細 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className={`${activeCourseDetail ? 'lg:col-span-7' : 'lg:col-span-12'} grid grid-cols-1 md:grid-cols-2 gap-4`}>
             {filteredCourses.length === 0 ? (
@@ -3033,7 +3094,7 @@ export default function App() {
                 目前沒有符合條件的開課專案
               </div>
             ) : filteredCourses.map(c => {
-              const linkedCount = events.filter(ev => String(ev.reason || '').trim() === String(c.name || '').trim() && ev.type === 'course').length;
+              const linkedCount = events.filter(ev => isEventLinkedToCourse(ev, c)).length;
               const isSelected = activeCourseDetail?.id === c.id;
               return (
                 <div
@@ -3068,9 +3129,7 @@ export default function App() {
                             : [];
 
                           if (resolvedSlots.length === 0) {
-                            const matchedEvs = events.filter(
-                              ev => String(ev.reason || '').trim() === String(c.name || '').trim() && ev.type === 'course'
-                            );
+                            const matchedEvs = events.filter(ev => isEventLinkedToCourse(ev, c));
                             const seenSlotKeys = new Set();
                             matchedEvs.forEach(ev => {
                               const dow = new Date(ev.date).getDay();
@@ -3270,6 +3329,11 @@ export default function App() {
                       <div>
                         <span className="font-black text-slate-400 mr-2">#{idx + 1}</span>
                         <span className="font-bold text-slate-800">{ev.date}</span>
+                        {String(ev.reason || '').trim() !== String(activeCourseDetail.name || '').trim() && (
+                          <span className="ml-1.5 px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">
+                            {ev.reason}
+                          </span>
+                        )}
                         <span className="ml-2 text-slate-500">{startTime}~{endTime} ({hours}hr)</span>
                         {isPast && <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">已上課</span>}
                       </div>
@@ -3294,14 +3358,14 @@ export default function App() {
     );
   };
 
-  // --- 視圖 4：重訓學員專區（課費與每堂獨立場地費雙向連動薪資） ---
+  // --- 視圖 4：重訓學員專區 ---
   const renderPtView = () => {
     const visibleGroups = isAdmin
       ? ptGroups
       : ptGroups.filter(g => String(g.teacherId) === String(currentUser.teacherId));
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
+      <div className="w-full max-w-7xl mx-auto space-y-5">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
@@ -3435,11 +3499,19 @@ export default function App() {
     );
   };
 
-  // --- 視圖 5：薪資與請款總表（含結構總覽、獨立 Bonus、已付/未付代墊區分、對帳偵錯） ---
+  // --- 視圖 5：薪資與請款總表 ---
   const renderPayrollView = () => {
     const visibleSummaries = isAdmin
       ? personSummaries
       : personSummaries.filter(s => s.payeeName === currentUser.name);
+
+    const getCourseSortTitle = (desc) => {
+      return String(desc || '')
+        .replace(/^\[重訓\]\s*/, '')
+        .split('(')[0]
+        .split('｜')[0]
+        .trim();
+    };
 
     const cat0List = monthPayrollRecords.filter(r => r.category === '0');
     const cat1List = monthPayrollRecords.filter(r => r.category === '1');
@@ -3450,8 +3522,20 @@ export default function App() {
         const idxB = teachers.findIndex(t => t.name === b.payeeName);
         const orderA = idxA === -1 ? 999 : idxA;
         const orderB = idxB === -1 ? 999 : idxB;
+        const courseA = getCourseSortTitle(a.description);
+        const courseB = getCourseSortTitle(b.description);
+
+        if (cat2SortBy === 'course') {
+          const courseCmp = courseA.localeCompare(courseB, 'zh-Hant');
+          if (courseCmp !== 0) return courseCmp;
+          if (orderA !== orderB) return orderA - orderB;
+          return String(a.payeeName || '').localeCompare(String(b.payeeName || ''), 'zh-Hant');
+        }
+
         if (orderA !== orderB) return orderA - orderB;
-        return String(a.payeeName || '').localeCompare(String(b.payeeName || ''));
+        const nameCmp = String(a.payeeName || '').localeCompare(String(b.payeeName || ''), 'zh-Hant');
+        if (nameCmp !== 0) return nameCmp;
+        return courseA.localeCompare(courseB, 'zh-Hant');
       });
     const cat2BonusList = monthPayrollRecords.filter(r => r.category === '2' && Boolean(r.isAutoBonus));
 
@@ -3475,17 +3559,18 @@ export default function App() {
     };
 
     const renderDetailTable = (title, badge, badgeCls, records, options = {}) => {
-      const { isCat0 = false, groupByTeacher = false } = options;
+      const { isCat0 = false, groupByTeacher = false, groupByCourse = false, headerExtra = null } = options;
       const subtotalUnpaid = records.reduce((s, r) => s + (isCat0 && r.paidStatus === 'paid' ? 0 : (Number(r.amount) || 0)), 0);
       const subtotalPaid = isCat0 ? records.reduce((s, r) => s + (r.paidStatus === 'paid' ? (Number(r.amount) || 0) : 0), 0) : 0;
 
       return (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-full min-w-0">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center ${badgeCls}`}>{badge}</span>
               <h3 className="text-sm font-black text-slate-900">{title}</h3>
               <span className="text-xs font-semibold text-slate-400">({records.length} 筆)</span>
+              {headerExtra}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="font-black text-slate-900">
@@ -3522,7 +3607,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="overflow-x-auto w-full">
+          <div className="w-full overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50/40 text-slate-400 border-b border-slate-100">
                 <tr>
@@ -3546,10 +3631,12 @@ export default function App() {
                 ) : records.map((r, idx) => {
                   const isPaidAdvance = isCat0 && r.paidStatus === 'paid';
                   const isNewTeacherGroup = groupByTeacher && idx > 0 && records[idx - 1].payeeName !== r.payeeName;
+                  const isNewCourseGroup = groupByCourse && idx > 0 && getCourseSortTitle(records[idx - 1].description) !== getCourseSortTitle(r.description);
+                  const hasGroupDivider = isNewTeacherGroup || isNewCourseGroup;
                   return (
                     <tr
                       key={r.id}
-                      className={`hover:bg-slate-50/80 ${isNewTeacherGroup ? 'border-t-2 border-indigo-200' : ''} ${isPaidAdvance ? 'bg-emerald-50/20' : ''}`}
+                      className={`hover:bg-slate-50/80 ${hasGroupDivider ? 'border-t-2 border-indigo-200' : ''} ${isPaidAdvance ? 'bg-emerald-50/20' : ''}`}
                     >
                       <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">{r.payeeName}</td>
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -3643,7 +3730,7 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
+      <div className="w-full max-w-7xl mx-auto space-y-5">
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-xl font-black text-slate-900">
@@ -3862,12 +3949,12 @@ export default function App() {
         )}
 
         {isAdmin && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-full min-w-0">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
               <h3 className="text-sm font-black text-slate-900">全體人員薪資結構總覽表（{selectedPayrollMonth}）</h3>
               <span className="text-[11px] text-slate-400">點選「對帳明細」可展開個人專屬對帳單與複製確認公告</span>
             </div>
-            <div className="overflow-x-auto w-full">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50/50 text-slate-500 border-b border-slate-200">
                   <tr>
@@ -3991,14 +4078,50 @@ export default function App() {
         <div className="space-y-4">
           {renderDetailTable('代墊款與多退少補調整', '0', 'bg-amber-500 text-white', cat0List, { isCat0: true, defaultCategory: '0' })}
           {renderDetailTable('行政與專案費用', '1', 'bg-slate-700 text-white', cat1List, { defaultCategory: '1' })}
-          {renderDetailTable('教課鐘點費用明細（依講師排序）', '2', 'bg-indigo-600 text-white', cat2TeachingList, { defaultCategory: '2', groupByTeacher: true })}
+          {renderDetailTable(
+            cat2SortBy === 'teacher' ? '教課鐘點費用明細（依講師排序）' : '教課鐘點費用明細（依課程排序）',
+            '2',
+            'bg-indigo-600 text-white',
+            cat2TeachingList,
+            {
+              defaultCategory: '2',
+              groupByTeacher: cat2SortBy === 'teacher',
+              groupByCourse: cat2SortBy === 'course',
+              headerExtra: (
+                <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setCat2SortBy('teacher')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-all ${
+                      cat2SortBy === 'teacher'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    依講師排序
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCat2SortBy('course')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-all ${
+                      cat2SortBy === 'course'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    依課程排序
+                  </button>
+                </div>
+              )
+            }
+          )}
           {renderDetailTable('階梯時數達標 Bonus 獎金明細', '★', 'bg-purple-600 text-white', cat2BonusList, { hideAdd: true })}
         </div>
       </div>
     );
   };
 
-  // --- 視圖 6：系統管理（待審核含代課駁回恢復、講師名單與密碼、批次排課、排程清單封存） ---
+  // --- 視圖 6：系統管理 ---
   const renderAdminSettingsView = () => {
     const todayStr = formatDateLocal(new Date());
     const pendingGroups = groupedEvents.filter(g => g?.status === 'pending' && !g?.archived);
@@ -4009,7 +4132,6 @@ export default function App() {
       const endDateStr = String(g.isBatch ? g.endDate : g.date);
       return endDateStr < todayStr;
     });
-    const canSeeSalaryRate = canAdminAccess('payroll');
 
     const filteredGroups = groupedEvents
       .filter(g => {
@@ -4048,7 +4170,7 @@ export default function App() {
     })();
 
     return (
-      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-6">
+      <div className="w-full max-w-7xl mx-auto space-y-6">
         {pendingGroups.length > 0 && (
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3">
             <h3 className="text-base font-black text-amber-900 flex items-center gap-2">
@@ -4130,18 +4252,14 @@ export default function App() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Users size={18} className="text-indigo-600" /> {canSeeSalaryRate ? '講師名單、信箱、時薪與登入密碼設定' : '講師名單、信箱與登入密碼設定'}
-            </h3>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2"><Users size={18} className="text-indigo-600" /> 講師名單、信箱、時薪與登入密碼設定</h3>
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-60 overflow-y-auto">
               {teachers.map(t => (
                 <div key={t.id} className="p-3 flex justify-between items-center text-xs hover:bg-slate-50">
                   <div>
                     <div className="font-bold text-slate-900">
                       {t.name}
-                      {canSeeSalaryRate && (
-                        <span className="ml-2 text-indigo-700 font-semibold">${t.defaultRate || 800}/hr</span>
-                      )}
+                      <span className="ml-2 text-indigo-700 font-semibold">${t.defaultRate || 800}/hr</span>
                       <span className="ml-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
                         🔑 密碼：{t.passcode || '0000'}
                       </span>
@@ -4174,7 +4292,7 @@ export default function App() {
                   id: newId,
                   name: newTeacherForm.name.trim(),
                   email: newTeacherForm.email.trim(),
-                  defaultRate: canSeeSalaryRate ? (Number(newTeacherForm.defaultRate) || 800) : 800,
+                  defaultRate: Number(newTeacherForm.defaultRate) || 800,
                   passcode: String(newTeacherForm.passcode || '').trim() || '0000',
                   avatar: ['bg-[#7A848D]', 'bg-[#976666]', 'bg-[#A9B7AA]', 'bg-[#93939B]', 'bg-[#999EA2]', 'bg-[#C09D9B]'][teachers.length % 6]
                 });
@@ -4187,10 +4305,8 @@ export default function App() {
               <input value={newTeacherForm.email} onChange={e => setNewTeacherForm({ ...newTeacherForm, email: e.target.value })} placeholder="Email 信箱" className="p-2.5 border border-slate-200 rounded-xl" />
               <input value={newTeacherForm.passcode} onChange={e => setNewTeacherForm({ ...newTeacherForm, passcode: e.target.value })} placeholder="登入密碼（如身分證後4碼，預設0000）" className="p-2.5 border border-slate-200 rounded-xl" />
               <div className="flex gap-1.5">
-                {canSeeSalaryRate && (
-                  <input type="number" value={newTeacherForm.defaultRate} onChange={e => setNewTeacherForm({ ...newTeacherForm, defaultRate: e.target.value })} placeholder="時薪" className="w-24 p-2.5 border border-slate-200 rounded-xl" />
-                )}
-                <button type="submit" className="flex-1 py-2.5 bg-slate-900 text-white font-bold rounded-xl">新增講師</button>
+                <input type="number" value={newTeacherForm.defaultRate} onChange={e => setNewTeacherForm({ ...newTeacherForm, defaultRate: e.target.value })} placeholder="時薪" className="w-24 p-2.5 border border-slate-200 rounded-xl" />
+                <button type="submit" className="flex-1 bg-slate-900 text-white font-bold rounded-xl">新增講師</button>
               </div>
             </form>
           </div>
@@ -5000,12 +5116,12 @@ export default function App() {
   // 9. 主框架與所有 Modals
   // ==========================================
   return (
-    <div className="morandi-app min-h-screen w-full max-w-full bg-slate-50 text-slate-900 font-sans pb-14">
+    <div className="morandi-app min-h-screen bg-slate-50 text-slate-900 font-sans pb-14">
       <MorandiThemeStyle />
 
       {/* 莫蘭迪深霧霾藍灰頂部導覽列 */}
       <header className="bg-slate-900 text-white sticky top-0 z-40 shadow-md w-full">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="w-full max-w-7xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <CalendarDays size={18} />
@@ -5016,7 +5132,7 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1 text-xs overflow-x-auto pb-0.5 lg:pb-0">
+          <nav className="flex flex-wrap items-center gap-1 text-xs">
             {[
               { key: 'home', label: isAdmin ? '教師週課表' : '我的週課表', show: isAdmin ? canAdminAccess('home') : true },
               { key: 'calendar', label: '線上課月曆', show: isAdmin ? canAdminAccess('calendar') : true },
@@ -5029,7 +5145,7 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setCurrentView(item.key)}
-                className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
                   currentView === item.key
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -5045,8 +5161,8 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 text-xs">
-            <span className="px-2 sm:px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 font-bold truncate max-w-[120px] sm:max-w-none">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 font-bold">
               {currentUser.role === 'admin' ? '🛡️ ' : '👤 '}{currentUser.name}
             </span>
             <button
@@ -5056,7 +5172,7 @@ export default function App() {
                 setSelectedTeacher(null);
                 setSelection(null);
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white font-bold flex items-center gap-1 transition-colors shrink-0"
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white font-bold flex items-center gap-1 transition-colors"
             >
               <LogOut size={13} /> 登出
             </button>
@@ -5070,12 +5186,12 @@ export default function App() {
       </datalist>
 
       {/* 主內容區 */}
-      <main className="px-2.5 py-3 sm:p-6 w-full max-w-full min-w-0">
+      <main className="w-full px-3 sm:px-6 py-4 sm:py-6">
         {isAdmin && !canAdminAccess(currentView) ? (
           <div className="max-w-lg mx-auto bg-white p-8 rounded-2xl border border-slate-200 text-center space-y-3 shadow-2xs">
             <Shield size={32} className="mx-auto text-slate-400" />
             <h3 className="text-base font-black text-slate-900">尚未開放此功能權限</h3>
-            <p className="text-xs text-slate-500">請從上方導覽列切換至已開放的功能分頁，或聯繫最高管理員調整權限。</p>
+            <p className="text-xs text-slate-500">請從上方導覽列切換至已開放的功能分頁，或聯繫主管理員調整權限。</p>
           </div>
         ) : (
           <>
@@ -5089,7 +5205,7 @@ export default function App() {
         )}
       </main>
 
-      {/* 對帳與未分類偵錯中心 Modal */}
+      {/* 對帳偵錯中心 Modal */}
       {debugModalOpen && isAdmin && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[135] p-3 sm:p-4 backdrop-blur-xs">
           <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5 border border-slate-200">
@@ -5099,7 +5215,7 @@ export default function App() {
                   <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-black">對帳偵錯中心</span>
                   <span className="text-xs font-bold text-slate-400">檢查月份：{selectedPayrollMonth}</span>
                 </div>
-                <h3 className="text-base sm:text-lg font-black text-slate-900 mt-1">開課專案 · 線上課 · 重訓 vs. 教練薪資對帳檢查</h3>
+                <h3 className="text-lg font-black text-slate-900 mt-1">開課專案 · 線上課 · 重訓 vs. 教練薪資對帳檢查</h3>
               </div>
               <button type="button" onClick={() => setDebugModalOpen(false)} className="text-slate-400 hover:text-slate-700"><XCircle size={22} /></button>
             </div>
@@ -5154,7 +5270,7 @@ export default function App() {
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${reconciliationReport.unmatchedScheduleGroups.length > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
                   {reconciliationReport.unmatchedScheduleGroups.length} 組
                 </span>
-                <span className="text-[11px] font-normal text-slate-400">（已自動忽略線上課程）</span>
+                <span className="text-[11px] font-normal text-slate-400">（已自動忽略線上課程，並支援主專案如「永春」自動對應「永春B/C/D」）</span>
               </h4>
 
               {reconciliationReport.unmatchedScheduleGroups.length === 0 ? (
@@ -5187,14 +5303,21 @@ export default function App() {
                           <select
                             value={selectedTarget}
                             onChange={e => setDebugCourseMapping(prev => ({ ...prev, [g.courseName]: e.target.value }))}
-                            className="flex-1 min-w-[180px] p-2 border border-slate-200 rounded-lg bg-white font-semibold"
+                            className="flex-1 min-w-[200px] p-2 border border-slate-200 rounded-lg bg-white font-semibold"
                           >
                             <option value="">-- 選擇要歸併至哪一個「開課專案」或「重訓組別」 --</option>
-                            <optgroup label="📁 開課專案清單">
+                            <optgroup label="📁 開課專案清單（進行中）">
                               {courses.filter(c => !c.archived).map(c => (
                                 <option key={`c_${c.id}`} value={`course::${c.name}`}>[{c.projectTag}] {c.name}</option>
                               ))}
                             </optgroup>
+                            {courses.some(c => c.archived) && (
+                              <optgroup label="📦 已封存專案">
+                                {courses.filter(c => c.archived).map(c => (
+                                  <option key={`ca_${c.id}`} value={`course::${c.name}`}>[已封存·{c.projectTag}] {c.name}</option>
+                                ))}
+                              </optgroup>
+                            )}
                             <optgroup label="🏋️ 重訓學員組別">
                               {ptGroups.map(pt => (
                                 <option key={`pt_${pt.id}`} value={`pt::${pt.name}`}>[重訓] {pt.name}</option>
@@ -5340,12 +5463,38 @@ export default function App() {
             </div>
 
             <div className="space-y-2.5">
-              <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                3. 薪資明細「尚未被分類 / 分類已失效」清單
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${reconciliationReport.uncategorizedPayroll.length > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                  {reconciliationReport.uncategorizedPayroll.length} 筆
-                </span>
-              </h4>
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  3. 薪資明細「尚未被分類 / 分類已失效」清單
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${reconciliationReport.uncategorizedPayroll.length > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                    {reconciliationReport.uncategorizedPayroll.length} 筆
+                  </span>
+                </h4>
+                {reconciliationReport.uncategorizedPayroll.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      let fixedCount = 0;
+                      for (const r of reconciliationReport.uncategorizedPayroll) {
+                        const rawTitle = String(r.description || '').split('(')[0].trim();
+                        const matchedC = findMatchingCourse(courses, rawTitle);
+                        if (matchedC?.projectTag) {
+                          await setDoc(doc(db, 'payroll_records', r.id), { ...r, projectTag: matchedC.projectTag });
+                          fixedCount++;
+                        }
+                      }
+                      if (fixedCount > 0) {
+                        showAlert(`已自動比對開課專案並修復 ${fixedCount} 筆薪資分類！`);
+                      } else {
+                        showAlert('目前開課專案清單中尚無可自動對應的「永春」專案，請先至「開課專案清單」建立「永春」專案，或直接於下方下拉選單手動指定分類！');
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
+                  >
+                    ✨ 自動比對專案並修復分類
+                  </button>
+                )}
+              </div>
 
               {reconciliationReport.uncategorizedPayroll.length === 0 ? (
                 <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-semibold text-emerald-800">
@@ -5659,7 +5808,7 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">課程 / 專案名稱 *</label>
-                <input required value={courseModal.name} onChange={e => setCourseModal({ ...courseModal, name: e.target.value })} placeholder="例如：大安場地銀髮肌力班" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+                <input required value={courseModal.name} onChange={e => setCourseModal({ ...courseModal, name: e.target.value })} placeholder="例如：永春（可自動對應永春B/C/D）" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
               </div>
               <div>
                 <label className="font-semibold text-slate-600 block mb-1">合作單位</label>
@@ -6079,7 +6228,7 @@ export default function App() {
               }
               setPayrollModal({ ...payrollModal, isOpen: false });
             }}
-            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 border border-slate-200 text-xs"
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">{payrollModal.id ? '編輯請款 / 薪資明細' : '新增請款 / 薪資明細'}</h3>
@@ -6184,7 +6333,7 @@ export default function App() {
       {/* 4. 固定薪資與常用項目樣板管理 Modal */}
       {templateModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[115] p-3 sm:p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200 text-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 border border-slate-200 text-xs">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-black text-slate-900">固定薪資與常用項目樣板</h3>
@@ -6260,7 +6409,7 @@ export default function App() {
       {/* 5. 個人專屬薪資對帳單 Modal */}
       {statementModal.isOpen && statementSummary && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-3 sm:p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 border border-slate-200">
             <div className="flex justify-between items-start border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold text-indigo-600 uppercase">個人薪資對帳明細單</span>
@@ -6297,7 +6446,7 @@ export default function App() {
 
             <div className="space-y-2 text-xs">
               {statementSummary.records.map(r => (
-                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center gap-2">
+                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center">
                   <div>
                     <span className={`px-1.5 py-0.5 rounded font-bold mr-2 ${r.isAutoBonus ? 'bg-purple-100 text-purple-800' : 'bg-slate-100'}`}>
                       {r.isAutoBonus ? '🌟 Bonus' : r.category === '0' ? '代墊' : r.category === '1' ? '行政' : '教課'}
@@ -6305,7 +6454,7 @@ export default function App() {
                     <span className="font-semibold text-slate-800">{r.description}</span>
                     {r.category === '0' && r.paidStatus === 'paid' && <span className="ml-2 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">已先付款</span>}
                   </div>
-                  <span className={`font-black shrink-0 ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                  <span className={`font-black ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
                     ${Number(r.amount).toLocaleString()}
                   </span>
                 </div>
@@ -6335,7 +6484,7 @@ export default function App() {
       {/* 6. 專案分類管理 Modal */}
       {tagManagerModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[130] p-3 sm:p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-4 sm:p-6 space-y-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-5 sm:p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">管理專案分類</h3>
@@ -6436,7 +6585,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 7.1 課表單筆新增 Modal */}
+      {/* 7. 課表單筆新增 / 月曆新增 / 編輯排程 / 講師編輯 / 疑問回報 Modals */}
       {addModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -6457,7 +6606,7 @@ export default function App() {
               setSelection(null);
               if (res.isPending) showAlert('已送出排課申請，等待管理員審核確認！');
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">新增時段排程</h3>
@@ -6569,7 +6718,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 7.2 月曆新增排程 Modal */}
       {calendarAddModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[122] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -6589,7 +6737,7 @@ export default function App() {
               setCalendarAddModal({ ...calendarAddModal, isOpen: false });
               if (res.isPending) showAlert('已送出排課申請，等待管理員審核確認！');
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">月曆新增排程（{calendarAddModal.date}）</h3>
@@ -6639,7 +6787,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 7.3 編輯排程紀錄 Modal */}
       {adminEditModal.isOpen && adminEditModal.group && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[124] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -6682,7 +6829,7 @@ export default function App() {
                 showAlert(adminEditModal.isSubstitute ? '已送出代課申請，等待管理員審核確認！' : '已送出修改申請，等待管理員審核確認！');
               }
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">編輯排程紀錄</h3>
@@ -6809,7 +6956,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 7.4 編輯管理員帳號、密碼與功能權限 Modal（僅最高管理員可見與操作） */}
+      {/* 7.65 編輯管理員帳號、密碼與功能權限 Modal */}
       {adminAccountModal.isOpen && adminAccountModal.admin && isSuperAdmin && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[133] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -6848,7 +6995,7 @@ export default function App() {
               setAdminAccountModal({ isOpen: false, admin: null, name: '', username: '', password: '', permissions: ALL_ADMIN_PERMISSION_KEYS });
               showAlert('已成功更新管理員帳號、密碼與權限設定！');
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-1.5">
@@ -7299,13 +7446,13 @@ export default function App() {
                 ...t,
                 name: teacherEditModal.name.trim(),
                 email: teacherEditModal.email.trim(),
-                defaultRate: canAdminAccess('payroll') ? (Number(teacherEditModal.defaultRate) || 800) : (t.defaultRate || 800),
+                defaultRate: Number(teacherEditModal.defaultRate) || 800,
                 passcode: String(teacherEditModal.passcode || '').trim() || '0000'
               });
               setTeacherEditModal({ isOpen: false, teacher: null, name: '', email: '', defaultRate: 800, passcode: '' });
               showAlert('已更新講師資料與登入密碼！');
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">編輯講師資料</h3>
@@ -7338,19 +7485,17 @@ export default function App() {
                   className="w-full p-2.5 border border-slate-200 rounded-xl"
                 />
               </div>
-              <div className={`grid ${canAdminAccess('payroll') ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
-                {canAdminAccess('payroll') && (
-                  <div>
-                    <label className="font-semibold text-slate-600 block mb-1">預設時薪 ($)</label>
-                    <input
-                      type="number"
-                      required
-                      value={teacherEditModal.defaultRate}
-                      onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })}
-                      className="w-full p-2.5 border border-slate-200 rounded-xl font-bold"
-                    />
-                  </div>
-                )}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">預設時薪 ($)</label>
+                  <input
+                    type="number"
+                    required
+                    value={teacherEditModal.defaultRate}
+                    onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })}
+                    className="w-full p-2.5 border border-slate-200 rounded-xl font-bold"
+                  />
+                </div>
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">登入密碼 (預設 0000)</label>
                   <input
@@ -7399,7 +7544,7 @@ export default function App() {
               setTeacherNoteModal({ isOpen: false, month: '', note: '' });
               showAlert('已將您的疑問回報給管理員，管理員確認後將為您調整！');
             }}
-            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">回報薪資明細疑問</h3>
@@ -7454,7 +7599,7 @@ export default function App() {
 
         return (
           <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[150] p-3 sm:p-4 backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-4 sm:p-6 space-y-4 text-xs">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-5 sm:p-6 space-y-4 text-xs">
               <div className="flex justify-between items-start border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
                   <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
@@ -7546,7 +7691,7 @@ export default function App() {
       {/* 8. 通用提示、確認與安全複製文字預覽對話框 */}
       {dialog.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[200] p-3 sm:p-4 backdrop-blur-xs">
-          <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 space-y-4">
+          <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 space-y-4">
             <p className="text-sm font-bold text-slate-800 whitespace-pre-line">{dialog.message}</p>
             {dialog.copyText && (
               <div className="space-y-2">
