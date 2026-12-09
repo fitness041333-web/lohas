@@ -33,9 +33,19 @@ const INITIAL_TEACHERS = [
   { id: '4', name: '張心潔', email: 'xinjie@example.com', defaultRate: 750, passcode: '4444', avatar: 'bg-[#93939B]' }
 ];
 
-// 專屬莫蘭迪色票主題樣式（對應色票 11~20）
+// 專屬莫蘭迪色票主題樣式（對應色票 11~20）＋ Vercel 全裝置防左右裁切設定
 const MorandiThemeStyle = () => (
   <style>{`
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html, body, #root {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: hidden;
+      margin: 0;
+      padding: 0;
+    }
     .morandi-app {
       --m-11: #999EA2; /* 霧灰藍 */
       --m-12: #93939B; /* 煙燻紫灰 */
@@ -47,6 +57,9 @@ const MorandiThemeStyle = () => (
       --m-18: #7A848D; /* 深霧霾藍灰 */
       --m-19: #A9B7AA; /* 莫蘭迪鼠尾草綠 */
       --m-20: #DBD4C6; /* 暖沙米白 */
+      width: 100%;
+      max-width: 100%;
+      overflow-x: clip;
       background-color: #F4F1EC !important;
       color: #42484F !important;
     }
@@ -215,7 +228,6 @@ const formatDateLocal = (date) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-// 安全解析 YYYY-MM-DD 為本地日期，避免跨時區位移
 const parseLocalDate = (dateStr) => {
   const parts = String(dateStr || '').split('-').map(Number);
   if (parts.length === 3 && !parts.some(isNaN)) {
@@ -259,7 +271,6 @@ const timeToSlotRange = (startTime, endTime) => {
   return { sMins, eMins, indices };
 };
 
-// 統一由 slotIndices 精準還原起迄時間與時數（避免結束時間索引少算半小時）
 const getSlotStartEnd = (slotIndices) => {
   if (!Array.isArray(slotIndices) || slotIndices.length === 0) {
     return { startTime: '09:00', endTime: '10:00', hours: 1 };
@@ -274,7 +285,6 @@ const getSlotStartEnd = (slotIndices) => {
   };
 };
 
-// 階梯式獎金級距計算（0.5 四捨五入取整數）
 const getBonusRateByHours = (rawHours) => {
   const roundedHours = Math.round(Number(rawHours) || 0);
   if (roundedHours >= 71) return { rate: 0.16, label: '16%', roundedHours };
@@ -285,7 +295,6 @@ const getBonusRateByHours = (rawHours) => {
   return { rate: 0, label: '0%', roundedHours };
 };
 
-// 動態產生薪資發放確認罐頭訊息（自動推算下個月 5 號撥款）
 const buildSalaryAnnouncementText = (monthStr) => {
   const parts = String(monthStr || getCurrentMonthStr()).split('-');
   const year = parseInt(parts[0], 10) || new Date().getFullYear();
@@ -301,7 +310,6 @@ const buildSalaryAnnouncementText = (monthStr) => {
   ].join('\n');
 };
 
-// 相容 iframe 的安全複製工具
 const safeCopyText = (text) => {
   try {
     const textarea = document.createElement('textarea');
@@ -320,7 +328,6 @@ const safeCopyText = (text) => {
   }
 };
 
-// 依開課區間與多時段生成所有預計上課日期
 const generateCourseOccurrenceList = (startDate, endDate, timeSlots) => {
   if (!startDate || !endDate || !Array.isArray(timeSlots) || timeSlots.length === 0) return [];
   const startD = parseLocalDate(startDate);
@@ -351,7 +358,6 @@ const generateCourseOccurrenceList = (startDate, endDate, timeSlots) => {
   return list;
 };
 
-// 依週一～週六每日獨立時段與預設老師，產出整期線上課日期清單（週日自動不排課）
 const generateOnlineTermItems = (startDateStr, totalSessions, daySchedules, skipHolidays, holidayLookupFn) => {
   const targetCount = Math.max(1, Math.min(120, Number(totalSessions) || 1));
   const startD = new Date(startDateStr);
@@ -361,7 +367,7 @@ const generateOnlineTermItems = (startDateStr, totalSessions, daySchedules, skip
   for (let step = 0; step < 400 && items.length < targetCount; step++) {
     const d = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() + step);
     const dow = d.getDay();
-    if (dow === 0) continue; // 週日預設不排課
+    if (dow === 0) continue;
     const cfg = daySchedules[dow];
     if (!cfg || !cfg.teacherId) continue;
 
@@ -380,7 +386,6 @@ const generateOnlineTermItems = (startDateStr, totalSessions, daySchedules, skip
   return items;
 };
 
-// 解析批次貼上的停課日期清單（支援單日 YYYY/MM/DD、YYYY-MM-DD 及連假區間 ~ / 至 / 到）
 const parseBulkHolidayText = (rawText, defaultName = '公休停課') => {
   const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const resultMap = {};
@@ -450,15 +455,14 @@ export default function App() {
   // 視圖與篩選狀態
   const [selectedTeacher, setSelectedTeacher] = useState(null);
   const [selectedTeacherIds, setSelectedTeacherIds] = useState([]);
-  const [scheduleViewMode, setScheduleViewMode] = useState('weekly'); // 'weekly' | 'overview'
-  const [overviewRange, setOverviewRange] = useState('day'); // 'day' | 'week' | 'month'
+  const [scheduleViewMode, setScheduleViewMode] = useState('weekly');
+  const [overviewRange, setOverviewRange] = useState('day');
   const [overviewDate, setOverviewDate] = useState(new Date());
   const [overviewHideUnavailable, setOverviewHideUnavailable] = useState(true);
   const [viewDate, setViewDate] = useState(new Date());
   const [calendarMonth, setCalendarMonth] = useState(new Date());
   const weekDays = useMemo(() => getCurrentWeek(viewDate), [viewDate]);
   const [selection, setSelection] = useState(null);
-  const [dailyActiveTeacherIds, setDailyActiveTeacherIds] = useState(null);
   const [showOnlyOnline, setShowOnlyOnline] = useState(true);
 
   // 線上課月曆拖曳與整期排課狀態
@@ -577,7 +581,7 @@ export default function App() {
     name: '',
     clearExistingCourses: false
   });
-  const [holidayInputMode, setHolidayInputMode] = useState('single'); // 'single' | 'bulk'
+  const [holidayInputMode, setHolidayInputMode] = useState('single');
   const [bulkHolidayText, setBulkHolidayText] = useState('');
   const [bulkHolidayDefaultName, setBulkHolidayDefaultName] = useState('國定假日停課');
   const [bulkHolidayClearCourses, setBulkHolidayClearCourses] = useState(false);
@@ -597,7 +601,6 @@ export default function App() {
   const [historyGroupBy, setHistoryGroupBy] = useState('teacher');
   const [historyShowArchived, setHistoryShowArchived] = useState(false);
   const [expandedHistoryKeys, setExpandedHistoryKeys] = useState({});
-  const [historySort, setHistorySort] = useState('updateDesc');
   const [selectedGroups, setSelectedGroups] = useState([]);
 
   // 通用 Modals
@@ -629,6 +632,18 @@ export default function App() {
   // ==========================================
   // 3. Firebase 認證與資料即時監聽
   // ==========================================
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      let metaViewport = document.querySelector('meta[name="viewport"]');
+      if (!metaViewport) {
+        metaViewport = document.createElement('meta');
+        metaViewport.setAttribute('name', 'viewport');
+        document.head.appendChild(metaViewport);
+      }
+      metaViewport.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
+    }
+  }, []);
+
   useEffect(() => {
     const initAuth = async () => {
       try {
@@ -722,7 +737,6 @@ export default function App() {
     };
   }, [fbUser]);
 
-  // 切換月份時，自動產生設定為「每月自動跳出」的固定薪資/代墊款（每個樣板每月只自動產生一次）
   useEffect(() => {
     if (!fbUser || currentUser?.role !== 'admin' || payrollTemplates.length === 0) return;
     const monthlyTemplates = payrollTemplates.filter(t => Boolean(t.autoGenerateMonthly));
@@ -769,13 +783,11 @@ export default function App() {
   const closeDialog = () => setDialog({ isOpen: false, type: 'alert', message: '', copyText: '', onConfirm: null });
   const getHolidayName = (dateStr) => customHolidays.find(h => String(h?.date || '') === String(dateStr))?.name || TAIWAN_HOLIDAYS[dateStr];
 
-  // 將已確認合理的單堂時數異常標記為忽略（永久儲存於雲端）
   const handleDismissAnomalyKeys = async (keysToAdd) => {
     const nextKeys = Array.from(new Set([...dismissedAnomalyKeys, ...keysToAdd]));
     await setDoc(doc(db, 'settings', 'debug_dismissed_anomalies'), { keys: nextKeys });
   };
 
-  // 重設目前月份已忽略的時數異常警示
   const handleResetDismissedAnomaliesForMonth = async (monthStr) => {
     const prefix = `${monthStr}__`;
     const nextKeys = dismissedAnomalyKeys.filter(k => !String(k).startsWith(prefix));
@@ -870,7 +882,6 @@ export default function App() {
     const currentTime = Date.now();
     const createdBy = creatorInfo || (currentUser ? `${currentUser.role === 'admin' ? '管理員' : '講師'}：${currentUser.name || ''}` : '系統');
 
-    // 老師新增或修改時自動轉為待審核 (pending)
     const finalStatus = (batchData?.eventType === 'pending' || currentUser?.role === 'teacher') ? 'pending' : 'approved';
     const finalType = batchData?.eventType === 'pending' ? 'course' : (batchData?.eventType || 'course');
     const excludeDates = batchData?.excludeDates || [];
@@ -1038,7 +1049,6 @@ export default function App() {
     const sourceRecords = baseRecordsSnapshot || payrollRecords;
     const monthRecords = sourceRecords.filter(r => r.month === targetMonth);
 
-    // 依領款人統計該月「非 Bonus 教課明細」的總時數與總教課金額
     const teacherMap = {};
     monthRecords.forEach(r => {
       if (r.category === '2' && !r.isAutoBonus) {
@@ -1049,7 +1059,6 @@ export default function App() {
       }
     });
 
-    // 先檢查所有現存的自動 Bonus 紀錄，若時數未達標就移除
     const existingBonuses = monthRecords.filter(r => r.isAutoBonus);
     for (const bRec of existingBonuses) {
       const stats = teacherMap[bRec.payeeName];
@@ -1059,7 +1068,6 @@ export default function App() {
       }
     }
 
-    // 為達標的老師新增或更新自動 Bonus
     let bonusUpdatedCount = 0;
     for (const key of Object.keys(teacherMap)) {
       const stats = teacherMap[key];
@@ -1099,7 +1107,6 @@ export default function App() {
       return showAlert(`${selectedPayrollMonth} 月份目前沒有已核准的上課排程可供結算。`);
     }
 
-    // 先清除本月既有的「課表自動結算」舊明細（包含早期舊格式殘留），徹底避免重複計算
     const oldScheduleRecords = payrollRecords.filter(r =>
       r.month === selectedPayrollMonth &&
       r.category === '2' &&
@@ -1129,12 +1136,10 @@ export default function App() {
       const matchedPtGroup = ptGroups.find(g => String(g.name || '').trim() === courseName);
       const isPtCourse = Boolean(matchedPtGroup) || courseName.includes('重訓') || courseName.toUpperCase().includes('PT');
 
-      // 預設抓老師系統時薪，僅當專案勾選「自訂費率」時才覆蓋
       const hourlyRate = (matchedCourse && matchedCourse.hasCustomRate)
         ? (Number(matchedCourse.customHourlyRate) || 800)
         : (Number(teacher?.defaultRate) || 800);
 
-      // 若找不到對應專案：重訓課自動歸類為「重訓」，含「線上」自動歸類為「線上課」，其餘標記為「未分類」以利偵錯
       const resolvedProjectTag = matchedCourse?.projectTag
         ? matchedCourse.projectTag
         : (isPtCourse ? '重訓' : (courseName.includes('線上') ? '線上課' : '未分類'));
@@ -1182,7 +1187,6 @@ export default function App() {
       newlyCreatedRecords.push(rec);
     }
 
-    // 合併最新紀錄以立即結算階梯 Bonus（排除已刪除的舊重複紀錄）
     const mergedSnapshot = [
       ...payrollRecords.filter(r => !oldIdsToDelete.has(r.id) && !newlyCreatedRecords.some(nr => nr.id === r.id)),
       ...newlyCreatedRecords
@@ -1194,7 +1198,6 @@ export default function App() {
     showAlert(`已完成 ${selectedPayrollMonth} 教課費結算！已自動清理 ${oldScheduleRecords.length} 筆舊有／重複結算紀錄，更新 ${newlyCreatedRecords.length} 筆最新教課明細，並同步核算 ${bonusCount} 位達標老師的階梯 Bonus。${anomalyWarning}`);
   };
 
-  // 重訓組別儲存並同步每堂課費 + 每堂獨立場地費至對應月份薪資
   const handleSavePtGroup = async (e) => {
     e.preventDefault();
     if (!ptModal.name.trim() || !ptModal.teacherId) return showAlert('請填寫組別名稱並選擇負責教練。');
@@ -1225,7 +1228,6 @@ export default function App() {
 
     await setDoc(doc(db, 'pt_groups', groupId), payload);
 
-    // 同步清理該組別原本產生的所有薪資紀錄，再依目前有填日期的堂次重新寫入
     const oldPtRecords = payrollRecords.filter(r => r.ptGroupId === groupId);
     for (const oldRec of oldPtRecords) {
       await deleteDoc(doc(db, 'payroll_records', oldRec.id));
@@ -1239,7 +1241,6 @@ export default function App() {
       const mStr = String(s.date).slice(0, 7);
       touchedMonths.add(mStr);
 
-      // 1. 寫入重訓教課費 (類別 2)
       const feeRecId = `pr_pt_fee_${groupId}_s${s.index}`;
       const feeRec = {
         id: feeRecId,
@@ -1259,7 +1260,6 @@ export default function App() {
       await setDoc(doc(db, 'payroll_records', feeRecId), feeRec);
       newRecords.push(feeRec);
 
-      // 2. 若有勾選場地費且金額 > 0，寫入代墊場地費 (類別 0)
       if (s.hasVenueFee && Number(s.venueFee) > 0) {
         const venueRecId = `pr_pt_venue_${groupId}_s${s.index}`;
         const venueRec = {
@@ -1282,7 +1282,6 @@ export default function App() {
       }
     }
 
-    // 針對受影響的月份重新計算階梯 Bonus
     const mergedSnapshot = [
       ...payrollRecords.filter(r => r.ptGroupId !== groupId),
       ...newRecords
@@ -1295,7 +1294,6 @@ export default function App() {
     showAlert(`已儲存「${payload.name}」，並自動同步 ${normalizedSessions.filter(s => s.date).length} 堂已上課紀錄與場地費至教練薪資明細！`);
   };
 
-  // 刪除開課專案（可連動刪除課表排程與薪資明細，並自動重算階梯 Bonus）
   const handleConfirmDeleteCourse = async () => {
     const targetCourse = deleteCourseModal.course;
     if (!targetCourse) return;
@@ -1367,7 +1365,6 @@ export default function App() {
     const map = {};
     const allMonthRecs = payrollRecords.filter(r => r.month === selectedPayrollMonth);
 
-    // 先建立所有在職老師名單
     teachers.forEach(t => {
       map[t.name] = {
         payeeName: t.name,
@@ -1437,7 +1434,6 @@ export default function App() {
     });
   }, [payrollRecords, selectedPayrollMonth, teachers, payrollConfirmations]);
 
-  // 資料對帳與未分類自動偵錯引擎（比對：開課專案 / 課表 / 線上課 / 重訓專區 vs 薪資總表）
   const reconciliationReport = useMemo(() => {
     const monthApprovedEvents = events.filter(
       ev => String(ev?.date || '').startsWith(selectedPayrollMonth) &&
@@ -1448,7 +1444,6 @@ export default function App() {
     const courseNameSet = new Set(courses.map(c => String(c.name || '').trim()));
     const ptGroupNameSet = new Set(ptGroups.map(g => String(g.name || '').trim()));
 
-    // 1. 掃描課表中「未對應到開課專案或重訓組別」的課程名稱（自動忽略含「線上」字樣的線上課程）
     const unmatchedMap = {};
     monthApprovedEvents.forEach(ev => {
       const cName = String(ev.reason || '一般課程').trim();
@@ -1477,13 +1472,11 @@ export default function App() {
       teacherList: Array.from(item.teacherNames)
     }));
 
-    // 2. 掃描薪資明細中「尚未被分類」或「分類已失效」的紀錄（內建「線上課」「重訓」模組分類永久有效）
     const builtInValidTags = ['線上課', '重訓'];
     const uncategorizedPayroll = monthAllPayroll.filter(
       r => !r.projectTag || r.projectTag === '未分類' || (!projectTags.includes(r.projectTag) && !builtInValidTags.includes(r.projectTag))
     );
 
-    // 3. 逐一比對每位老師：課表應計時數 & 重訓應計堂數 vs. 薪資總表已入帳紀錄
     const teacherDiffs = [];
     teachers.forEach(t => {
       const tId = String(t.id);
@@ -1517,7 +1510,6 @@ export default function App() {
       }
     });
 
-    // 4. 掃描「同專案／同課程單堂時數不一致」異常（無論是否為不同老師代課）
     const courseEventsMap = {};
     monthApprovedEvents.forEach(ev => {
       const cName = String(ev.reason || '一般課程').trim();
@@ -1602,7 +1594,6 @@ export default function App() {
     };
   }, [events, courses, payrollRecords, ptGroups, teachers, projectTags, selectedPayrollMonth, dismissedAnomalyKeys]);
 
-  // 產出個人對帳單文字（含罐頭公告 + 已付/未付代墊區分）
   const buildPersonalStatementText = (summary) => {
     const header = buildSalaryAnnouncementText(selectedPayrollMonth);
     const unpaidCat0 = summary.records.filter(r => r.category === '0' && r.paidStatus !== 'paid');
@@ -1702,9 +1693,9 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="morandi-app min-h-screen bg-slate-100 flex items-center justify-center p-4">
+      <div className="morandi-app min-h-screen bg-slate-100 flex items-center justify-center p-3 sm:p-4">
         <MorandiThemeStyle />
-        <div className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-md w-full p-8 space-y-6">
+        <div className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-md w-full p-5 sm:p-8 space-y-6">
           <div className="text-center space-y-2">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
               <CalendarDays size={24} />
@@ -1760,7 +1751,7 @@ export default function App() {
                 🔑 提示：登入密碼為您的「身分證後四碼」
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
               {teachers.map(t => (
                 <button
                   key={t.id}
@@ -1768,7 +1759,7 @@ export default function App() {
                   onClick={() => {
                     setTeacherLoginModal({ isOpen: true, teacher: t, password: '', error: '' });
                   }}
-                  className="p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 flex items-center gap-2.5 text-left transition-all"
+                  className="min-w-0 p-2.5 sm:p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 flex items-center gap-2 text-left transition-all"
                 >
                   <span className={`w-7 h-7 rounded-lg ${t.avatar || 'bg-slate-700'} text-white text-xs font-black flex items-center justify-center shrink-0`}>
                     {String(t.name || '?')[0]}
@@ -1884,7 +1875,6 @@ export default function App() {
       }
     };
 
-    // 課程總表（當日 / 當週 / 當月）計算邏輯
     const renderCourseOverviewBoard = () => {
       const now = new Date();
       const todayStr = formatDateLocal(now);
@@ -1963,9 +1953,8 @@ export default function App() {
       });
 
       return (
-        <div className="space-y-4">
-          {/* 總表控制列 */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+        <div className="space-y-4 w-full min-w-0">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
                 {[
@@ -2021,7 +2010,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 總表統計卡片 */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-slate-900 text-white p-4 rounded-2xl">
               <div className="text-[11px] text-slate-300 font-semibold">區間總堂數</div>
@@ -2043,7 +2031,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 課程清單 */}
           {groupedByDate.length === 0 ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-dashed border-slate-200 text-sm text-slate-400">
               {rangeLabel} 目前沒有排定的課程
@@ -2056,14 +2043,14 @@ export default function App() {
                 const hol = getHolidayName(group.date);
                 return (
                   <div key={group.date} className={`bg-white rounded-2xl border overflow-hidden shadow-2xs ${hol ? 'border-rose-300' : 'border-slate-200'}`}>
-                    <div className={`px-5 py-3 border-b flex justify-between items-center ${
+                    <div className={`px-4 sm:px-5 py-3 border-b flex flex-wrap justify-between items-center gap-2 ${
                       hol
                         ? 'morandi-holiday-cell border-rose-300'
                         : isTodayGroup
                           ? 'bg-indigo-50/80 border-slate-200'
                           : 'bg-slate-50/70 border-slate-200'
                     }`}>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className={`text-sm font-black ${hol ? 'text-rose-800' : 'text-slate-900'}`}>
                           {group.date} (週{DAY_LABELS[dObj.getDay()]})
                         </span>
@@ -2077,7 +2064,7 @@ export default function App() {
                       {group.items.map(({ ev, startTime, endTime, hours, teacher, projectTag, liveState }) => (
                         <div
                           key={ev.id}
-                          className={`px-5 py-3.5 flex flex-wrap justify-between items-center gap-3 text-xs hover:bg-slate-50/80 transition-colors ${
+                          className={`px-4 sm:px-5 py-3.5 flex flex-wrap justify-between items-center gap-3 text-xs hover:bg-slate-50/80 transition-colors ${
                             liveState === 'ongoing' ? 'bg-emerald-50/40' : ''
                           }`}
                         >
@@ -2145,11 +2132,11 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto space-y-4">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-4">
         {isAdmin && (
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 space-y-3 shadow-2xs w-full min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
                 <button
                   type="button"
                   onClick={() => setScheduleViewMode('weekly')}
@@ -2237,15 +2224,15 @@ export default function App() {
         {isAdmin && scheduleViewMode === 'overview' ? (
           renderCourseOverviewBoard()
         ) : activeTeachers.length > 0 ? (
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
+          <div className="bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs w-full min-w-0">
             {(() => {
               const weekHolidays = weekDays
                 .map(d => ({ ...d, holName: getHolidayName(d.dateStr) }))
                 .filter(d => Boolean(d.holName));
               if (weekHolidays.length === 0) return null;
               return (
-                <div className="mb-3 px-4 py-2.5 rounded-xl bg-rose-100 border-2 border-rose-300 flex flex-wrap items-center justify-between gap-2 text-xs min-w-[760px]">
-                  <div className="flex items-center gap-2 font-black text-rose-800">
+                <div className="mb-3 px-3 sm:px-4 py-2.5 rounded-xl bg-rose-100 border-2 border-rose-300 flex flex-wrap items-center justify-between gap-2 text-xs w-full">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 font-black text-rose-800">
                     <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px]">🏮 本週放假停課提醒</span>
                     <span>本週共有 {weekHolidays.length} 天國定假日／公休停課日：</span>
                   </div>
@@ -2260,19 +2247,19 @@ export default function App() {
               );
             })()}
 
-            <div className="flex flex-wrap justify-between items-center gap-3 mb-4 min-w-[760px]">
-              <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4 w-full">
+              <div className="flex items-center gap-2.5 min-w-0">
                 {isMultiTeacherMode ? (
-                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white font-black flex items-center justify-center text-sm">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white font-black flex items-center justify-center text-sm shrink-0">
                     <Users size={18} />
                   </div>
                 ) : (
-                  <div className={`w-9 h-9 rounded-xl ${singleTeacher.avatar || 'bg-slate-800'} text-white font-black flex items-center justify-center text-sm`}>
+                  <div className={`w-9 h-9 rounded-xl ${singleTeacher.avatar || 'bg-slate-800'} text-white font-black flex items-center justify-center text-sm shrink-0`}>
                     {String(singleTeacher.name || '?')[0]}
                   </div>
                 )}
-                <div>
-                  <h2 className="text-base font-black text-slate-900">
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 break-words">
                     {isMultiTeacherMode
                       ? `多位老師整合課表（${activeTeachers.map(t => t.name).join('、')}）`
                       : `${singleTeacher.name} 的每週課表`}
@@ -2287,7 +2274,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => { const d = new Date(viewDate); d.setDate(d.getDate() - 7); setViewDate(d); setSelection(null); }}
@@ -2295,13 +2282,13 @@ export default function App() {
                 >
                   <ChevronLeft size={16} />
                 </button>
-                <span className="px-3.5 py-1.5 bg-slate-100 rounded-xl text-xs font-bold text-slate-800">
+                <span className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-bold text-slate-800 whitespace-nowrap">
                   {weekDays[0].displayDate} ~ {weekDays[6].displayDate}
                 </span>
                 <button
                   type="button"
                   onClick={() => { setViewDate(new Date()); setSelection(null); }}
-                  className="px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-xl text-xs font-bold hover:bg-indigo-100"
+                  className="px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-xl text-xs font-bold hover:bg-indigo-100 whitespace-nowrap"
                 >
                   本週
                 </button>
@@ -2315,192 +2302,194 @@ export default function App() {
               </div>
             </div>
 
-            <table className="w-full min-w-[760px] border-separate border-spacing-1">
-              <thead>
-                <tr>
-                  <th className="w-16 text-[11px] font-bold text-slate-400 py-2">時間</th>
-                  {weekDays.map(d => {
-                    const hol = getHolidayName(d.dateStr);
-                    const isToday = d.dateStr === formatDateLocal(new Date());
-                    return (
-                      <th
-                        key={d.dateStr}
-                        className={`py-2.5 px-1 rounded-xl text-xs font-bold transition-colors ${
-                          hol
-                            ? 'bg-rose-600 text-white shadow-xs'
-                            : isToday
-                              ? 'bg-indigo-600 text-white'
-                              : d.dayName === '六' || d.dayName === '日'
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-slate-50 text-slate-700'
-                        }`}
-                      >
-                        <div>
-                          {d.displayDate} (週{d.dayName})
-                          {isToday && hol && <span className="ml-1 text-[10px] underline">今天</span>}
-                        </div>
-                        {hol && (
-                          <div className="text-[10px] font-black mt-0.5 px-1.5 py-0.2 rounded bg-white/20 inline-block">
-                            🏮 {hol}
+            <div className="w-full overflow-x-auto pb-1">
+              <table className="w-full min-w-[680px] border-separate border-spacing-1">
+                <thead>
+                  <tr>
+                    <th className="w-16 text-[11px] font-bold text-slate-400 py-2 sticky left-0 z-10 bg-white">時間</th>
+                    {weekDays.map(d => {
+                      const hol = getHolidayName(d.dateStr);
+                      const isToday = d.dateStr === formatDateLocal(new Date());
+                      return (
+                        <th
+                          key={d.dateStr}
+                          className={`py-2.5 px-1 rounded-xl text-xs font-bold transition-colors ${
+                            hol
+                              ? 'bg-rose-600 text-white shadow-xs'
+                              : isToday
+                                ? 'bg-indigo-600 text-white'
+                                : d.dayName === '六' || d.dayName === '日'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <div>
+                            {d.displayDate} (週{d.dayName})
+                            {isToday && hol && <span className="ml-1 text-[10px] underline">今天</span>}
                           </div>
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {TIMES.map((time, slotIndex) => (
-                  <tr key={time}>
-                    <td className="text-center text-[11px] font-semibold text-slate-500 align-top pt-1.5 leading-tight">
-                      <div>{time}</div>
-                      <div className="text-[9px] text-slate-300 font-normal">~{END_TIMES[slotIndex + 1]}</div>
-                    </td>
-                    {weekDays.map(day => {
-                      const dayHol = getHolidayName(day.dateStr);
-                      if (!isMultiTeacherMode) {
-                        const ev = events.find(
-                          e => String(e?.teacherId) === String(singleTeacher.id) &&
+                          {hol && (
+                            <div className="text-[10px] font-black mt-0.5 px-1.5 py-0.2 rounded bg-white/20 inline-block">
+                              🏮 {hol}
+                            </div>
+                          )}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {TIMES.map((time, slotIndex) => (
+                    <tr key={time}>
+                      <td className="text-center text-[11px] font-semibold text-slate-500 align-top pt-1.5 leading-tight sticky left-0 z-10 bg-white">
+                        <div>{time}</div>
+                        <div className="text-[9px] text-slate-300 font-normal">~{END_TIMES[slotIndex + 1]}</div>
+                      </td>
+                      {weekDays.map(day => {
+                        const dayHol = getHolidayName(day.dateStr);
+                        if (!isMultiTeacherMode) {
+                          const ev = events.find(
+                            e => String(e?.teacherId) === String(singleTeacher.id) &&
+                              String(e?.date) === String(day.dateStr) &&
+                              (e?.slotIndices || []).map(Number).includes(slotIndex)
+                          );
+                          const isSel = selection && String(selection.date) === String(day.dateStr) && String(selection.teacherId) === String(singleTeacher.id) && selection.startIndex === slotIndex;
+
+                          let cls = 'h-9 rounded-lg border transition-all cursor-pointer px-1.5 ';
+                          let content = null;
+
+                          if (ev) {
+                            const evSlots = (ev.slotIndices || []).map(Number).sort((a, b) => a - b);
+                            const isFirst = evSlots[0] === slotIndex;
+                            if (ev.type === 'unavailable') {
+                              cls += 'bg-slate-200 border-slate-300 text-slate-600 ';
+                              if (isFirst) content = <div className="text-[11px] font-bold truncate">🚫 {ev.reason}</div>;
+                            } else if (ev.status === 'pending') {
+                              cls += 'bg-amber-100 border-amber-300 text-amber-900 ';
+                              if (isFirst) content = <div className="text-[11px] font-bold truncate">⏳ {ev.reason}</div>;
+                            } else {
+                              cls += 'bg-indigo-50 border-indigo-200 text-indigo-900 hover:bg-indigo-100 ';
+                              if (isFirst) content = <div className="text-[11px] font-bold truncate">{ev.reason}</div>;
+                            }
+                          } else if (isSel) {
+                            cls += 'bg-indigo-200 border-indigo-500 text-indigo-900 ';
+                            content = <div className="text-[10px] font-black text-center">點選結束</div>;
+                          } else if (dayHol) {
+                            cls += 'morandi-holiday-cell ';
+                            if (slotIndex === 0 || slotIndex === 8 || slotIndex === 18) {
+                              content = <div className="text-[10px] font-black text-rose-800 text-center truncate">🏮 放假｜{dayHol}</div>;
+                            }
+                          } else {
+                            cls += 'bg-slate-50/50 border-slate-100 hover:bg-indigo-50/50 ';
+                          }
+
+                          return (
+                            <td
+                              key={`${day.dateStr}_${slotIndex}`}
+                              onClick={() => handleSlotClick(singleTeacher.id, day.dateStr, slotIndex)}
+                              className={cls}
+                            >
+                              {content}
+                            </td>
+                          );
+                        }
+
+                        const slotEvents = events.filter(
+                          e => effectiveSelectedIds.includes(String(e?.teacherId)) &&
                             String(e?.date) === String(day.dateStr) &&
                             (e?.slotIndices || []).map(Number).includes(slotIndex)
                         );
-                        const isSel = selection && String(selection.date) === String(day.dateStr) && String(selection.teacherId) === String(singleTeacher.id) && selection.startIndex === slotIndex;
+                        const busyIds = new Set(slotEvents.map(e => String(e.teacherId)));
+                        const freeTeachers = activeTeachers.filter(t => !busyIds.has(String(t.id)));
+                        const allFree = slotEvents.length === 0;
+                        const allBusy = freeTeachers.length === 0;
 
-                        let cls = 'h-9 rounded-lg border transition-all cursor-pointer px-1.5 ';
-                        let content = null;
-
-                        if (ev) {
-                          const evSlots = (ev.slotIndices || []).map(Number).sort((a, b) => a - b);
-                          const isFirst = evSlots[0] === slotIndex;
-                          if (ev.type === 'unavailable') {
-                            cls += 'bg-slate-200 border-slate-300 text-slate-600 ';
-                            if (isFirst) content = <div className="text-[11px] font-bold truncate">🚫 {ev.reason}</div>;
-                          } else if (ev.status === 'pending') {
-                            cls += 'bg-amber-100 border-amber-300 text-amber-900 ';
-                            if (isFirst) content = <div className="text-[11px] font-bold truncate">⏳ {ev.reason}</div>;
-                          } else {
-                            cls += 'bg-indigo-50 border-indigo-200 text-indigo-900 hover:bg-indigo-100 ';
-                            if (isFirst) content = <div className="text-[11px] font-bold truncate">{ev.reason}</div>;
-                          }
-                        } else if (isSel) {
-                          cls += 'bg-indigo-200 border-indigo-500 text-indigo-900 ';
-                          content = <div className="text-[10px] font-black text-center">點選結束</div>;
-                        } else if (dayHol) {
-                          cls += 'morandi-holiday-cell ';
-                          if (slotIndex === 0 || slotIndex === 8 || slotIndex === 18) {
-                            content = <div className="text-[10px] font-black text-rose-800 text-center truncate">🏮 放假｜{dayHol}</div>;
-                          }
-                        } else {
-                          cls += 'bg-slate-50/50 border-slate-100 hover:bg-indigo-50/50 ';
-                        }
+                        const openQuickAddForFree = () => {
+                          const defaultFreeTeacher = freeTeachers[0] || activeTeachers[0];
+                          if (!defaultFreeTeacher) return;
+                          setAddModal({
+                            isOpen: true,
+                            date: String(day.dateStr),
+                            teacherId: String(defaultFreeTeacher.id),
+                            startIdx: slotIndex,
+                            endIdx: slotIndex,
+                            eventType: 'course',
+                            reason: '',
+                            isRepeat: false,
+                            endDate: String(day.dateStr),
+                            note: ''
+                          });
+                        };
 
                         return (
                           <td
                             key={`${day.dateStr}_${slotIndex}`}
-                            onClick={() => handleSlotClick(singleTeacher.id, day.dateStr, slotIndex)}
-                            className={cls}
+                            onClick={() => {
+                              if (freeTeachers.length > 0) openQuickAddForFree();
+                            }}
+                            className={`min-h-[42px] rounded-lg border p-1 align-top transition-all ${
+                              dayHol
+                                ? 'morandi-holiday-cell cursor-pointer'
+                                : allFree
+                                  ? 'bg-emerald-50/35 border-emerald-100/80 hover:bg-emerald-50 cursor-pointer'
+                                  : allBusy
+                                    ? 'bg-slate-100/80 border-slate-200'
+                                    : 'bg-white border-slate-200 hover:border-indigo-300 cursor-pointer'
+                            }`}
                           >
-                            {content}
-                          </td>
-                        );
-                      }
+                            <div className="flex flex-col gap-1">
+                              {slotEvents.map(ev => {
+                                const tObj = teachers.find(t => String(t.id) === String(ev.teacherId));
+                                const evSlots = (ev.slotIndices || []).map(Number).sort((a, b) => a - b);
+                                const isFirst = evSlots[0] === slotIndex;
+                                const pillCls = ev.type === 'unavailable'
+                                  ? 'bg-slate-200 text-slate-700 border-slate-300'
+                                  : ev.status === 'pending'
+                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                    : isFirst
+                                      ? 'bg-indigo-100 text-indigo-900 border-indigo-200'
+                                      : 'bg-indigo-50/70 text-indigo-700/80 border-indigo-100';
+                                return (
+                                  <div
+                                    key={ev.id}
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      handleSlotClick(ev.teacherId, ev.date, slotIndex);
+                                    }}
+                                    title={`${tObj?.name || ''}｜${ev.reason}（點擊編輯）`}
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold truncate cursor-pointer hover:opacity-80 ${pillCls}`}
+                                  >
+                                    {ev.type === 'unavailable' ? '🚫 ' : ev.status === 'pending' ? '⏳ ' : ''}
+                                    {tObj?.name || '未知'}：{isFirst ? ev.reason : '(上課中)'}
+                                  </div>
+                                );
+                              })}
 
-                      const slotEvents = events.filter(
-                        e => effectiveSelectedIds.includes(String(e?.teacherId)) &&
-                          String(e?.date) === String(day.dateStr) &&
-                          (e?.slotIndices || []).map(Number).includes(slotIndex)
-                      );
-                      const busyIds = new Set(slotEvents.map(e => String(e.teacherId)));
-                      const freeTeachers = activeTeachers.filter(t => !busyIds.has(String(t.id)));
-                      const allFree = slotEvents.length === 0;
-                      const allBusy = freeTeachers.length === 0;
-
-                      const openQuickAddForFree = () => {
-                        const defaultFreeTeacher = freeTeachers[0] || activeTeachers[0];
-                        if (!defaultFreeTeacher) return;
-                        setAddModal({
-                          isOpen: true,
-                          date: String(day.dateStr),
-                          teacherId: String(defaultFreeTeacher.id),
-                          startIdx: slotIndex,
-                          endIdx: slotIndex,
-                          eventType: 'course',
-                          reason: '',
-                          isRepeat: false,
-                          endDate: String(day.dateStr),
-                          note: ''
-                        });
-                      };
-
-                      return (
-                        <td
-                          key={`${day.dateStr}_${slotIndex}`}
-                          onClick={() => {
-                            if (freeTeachers.length > 0) openQuickAddForFree();
-                          }}
-                          className={`min-h-[42px] rounded-lg border p-1 align-top transition-all ${
-                            dayHol
-                              ? 'morandi-holiday-cell cursor-pointer'
-                              : allFree
-                                ? 'bg-emerald-50/35 border-emerald-100/80 hover:bg-emerald-50 cursor-pointer'
-                                : allBusy
-                                  ? 'bg-slate-100/80 border-slate-200'
-                                  : 'bg-white border-slate-200 hover:border-indigo-300 cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex flex-col gap-1">
-                            {slotEvents.map(ev => {
-                              const tObj = teachers.find(t => String(t.id) === String(ev.teacherId));
-                              const evSlots = (ev.slotIndices || []).map(Number).sort((a, b) => a - b);
-                              const isFirst = evSlots[0] === slotIndex;
-                              const pillCls = ev.type === 'unavailable'
-                                ? 'bg-slate-200 text-slate-700 border-slate-300'
-                                : ev.status === 'pending'
-                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                  : isFirst
-                                    ? 'bg-indigo-100 text-indigo-900 border-indigo-200'
-                                    : 'bg-indigo-50/70 text-indigo-700/80 border-indigo-100';
-                              return (
-                                <div
-                                  key={ev.id}
-                                  onClick={e => {
-                                    e.stopPropagation();
-                                    handleSlotClick(ev.teacherId, ev.date, slotIndex);
-                                  }}
-                                  title={`${tObj?.name || ''}｜${ev.reason}（點擊編輯）`}
-                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold truncate cursor-pointer hover:opacity-80 ${pillCls}`}
-                                >
-                                  {ev.type === 'unavailable' ? '🚫 ' : ev.status === 'pending' ? '⏳ ' : ''}
-                                  {tObj?.name || '未知'}：{isFirst ? ev.reason : '(上課中)'}
-                                </div>
-                              );
-                            })}
-
-                            {allFree ? (
-                              dayHol ? (
-                                <div className="text-[10px] font-black text-rose-800 text-center py-1">
-                                  🏮 放假｜{dayHol}
+                              {allFree ? (
+                                dayHol ? (
+                                  <div className="text-[10px] font-black text-rose-800 text-center py-1">
+                                    🏮 放假｜{dayHol}
+                                  </div>
+                                ) : (
+                                  <div className="text-[10px] font-semibold text-emerald-700/70 text-center py-1">
+                                    ✓ 全部空堂
+                                  </div>
+                                )
+                              ) : freeTeachers.length > 0 ? (
+                                <div className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded px-1 py-0.5 truncate">
+                                  可排：{freeTeachers.map(t => t.name).join('、')}
                                 </div>
                               ) : (
-                                <div className="text-[10px] font-semibold text-emerald-700/70 text-center py-1">
-                                  ✓ 全部空堂
-                                </div>
-                              )
-                            ) : freeTeachers.length > 0 ? (
-                              <div className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded px-1 py-0.5 truncate">
-                                可排：{freeTeachers.map(t => t.name).join('、')}
-                              </div>
-                            ) : (
-                              <div className="text-[9px] font-bold text-slate-400 text-center">已滿</div>
-                            )}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                                <div className="text-[9px] font-bold text-slate-400 text-center">已滿</div>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : (
           <div className="bg-white p-12 text-center rounded-2xl border border-slate-200 text-sm text-slate-400">
@@ -2592,8 +2581,8 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto space-y-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-4">
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Calendar size={18} className="text-indigo-600" />
@@ -2732,175 +2721,177 @@ export default function App() {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-200 text-center py-2.5 text-xs font-bold text-slate-600">
-            {DAY_LABELS.map((l, idx) => (
-              <div key={l} className={idx === 0 ? 'text-slate-400' : ''}>
-                週{l}{idx === 0 && <span className="ml-1 text-[10px] font-normal">(不排課)</span>}
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-7">
-            {cells.map((dayNum, idx) => {
-              if (!dayNum) return <div key={`empty_${idx}`} className="min-h-[108px] border-r border-b border-slate-100 bg-slate-50/40" />;
-              const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-              const isTodayCell = dateStr === todayStr;
-              const isSunday = new Date(dateStr).getDay() === 0;
-              const hol = getHolidayName(dateStr);
-              const dayEvents = events.filter(ev => {
-                if (ev.date !== dateStr) return false;
-                if (!isAdmin && String(ev.teacherId) !== String(currentUser.teacherId)) return false;
-                if (showOnlyOnline && !String(ev.reason || '').includes('線上')) return false;
-                return true;
-              }).sort((a, b) => Number(a.slotIndices?.[0] ?? 0) - Number(b.slotIndices?.[0] ?? 0));
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto w-full">
+          <div className="min-w-[680px] md:min-w-0 w-full">
+            <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-200 text-center py-2.5 text-xs font-bold text-slate-600">
+              {DAY_LABELS.map((l, idx) => (
+                <div key={l} className={idx === 0 ? 'text-slate-400' : ''}>
+                  週{l}{idx === 0 && <span className="ml-1 text-[10px] font-normal">(不排課)</span>}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7">
+              {cells.map((dayNum, idx) => {
+                if (!dayNum) return <div key={`empty_${idx}`} className="min-h-[108px] border-r border-b border-slate-100 bg-slate-50/40" />;
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+                const isTodayCell = dateStr === todayStr;
+                const isSunday = new Date(dateStr).getDay() === 0;
+                const hol = getHolidayName(dateStr);
+                const dayEvents = events.filter(ev => {
+                  if (ev.date !== dateStr) return false;
+                  if (!isAdmin && String(ev.teacherId) !== String(currentUser.teacherId)) return false;
+                  if (showOnlyOnline && !String(ev.reason || '').includes('線上')) return false;
+                  return true;
+                }).sort((a, b) => Number(a.slotIndices?.[0] ?? 0) - Number(b.slotIndices?.[0] ?? 0));
 
-              const isDragTarget = dragOverDate === dateStr && !isSunday;
+                const isDragTarget = dragOverDate === dateStr && !isSunday;
 
-              return (
-                <div
-                  key={dateStr}
-                  onDragOver={e => {
-                    if (!isAdmin || isSunday) return;
-                    e.preventDefault();
-                    if (dragOverDate !== dateStr) setDragOverDate(dateStr);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverDate === dateStr) setDragOverDate(null);
-                  }}
-                  onDrop={async e => {
-                    e.preventDefault();
-                    setDragOverDate(null);
-                    if (!isAdmin) return;
-                    const payload = e.dataTransfer.getData('text/plain') || '';
-                    if (payload.startsWith('teacher:')) {
-                      await handleDropTeacherOnDate(dateStr, payload.replace('teacher:', ''));
-                    } else if (draggingTeacherId) {
-                      await handleDropTeacherOnDate(dateStr, draggingTeacherId);
-                    } else if (payload.startsWith('event:')) {
-                      await handleDropEventOnDate(payload.replace('event:', ''), dateStr);
-                    } else if (draggingEventId) {
-                      await handleDropEventOnDate(draggingEventId, dateStr);
-                    }
-                    setDraggingTeacherId(null);
-                    setDraggingEventId(null);
-                  }}
-                  onClick={() => {
-                    if (isSunday) return;
-                    setCalendarAddModal({
-                      isOpen: true,
-                      date: dateStr,
-                      teacherId: isAdmin ? (teachers[0]?.id ? String(teachers[0].id) : '') : String(currentUser.teacherId || ''),
-                      reason: onlinePalette.courseName || '線上運動課',
-                      startTime: onlinePalette.startTime || '09:00',
-                      endTime: onlinePalette.endTime || '10:00',
-                      eventType: isAdmin ? 'course' : 'pending',
-                      isRepeat: false,
-                      endDate: dateStr,
-                      note: ''
-                    });
-                  }}
-                  className={`min-h-[108px] p-2 border-r border-b flex flex-col gap-1 transition-colors ${
-                    isSunday
-                      ? 'border-slate-100 bg-slate-100/70 text-slate-400 cursor-not-allowed'
-                      : isDragTarget
-                        ? 'border-indigo-400 bg-indigo-50 ring-2 ring-inset ring-indigo-400 cursor-copy'
-                        : hol
-                          ? 'morandi-holiday-cell border-2 cursor-pointer'
-                          : isTodayCell
-                            ? 'border-indigo-300 bg-indigo-50/50 ring-2 ring-inset ring-indigo-400 cursor-pointer'
-                            : 'border-slate-100 hover:bg-slate-50/80 cursor-pointer'
-                  }`}
-                >
-                  <div className="flex justify-between items-center gap-1">
-                    <div className="flex items-center gap-1">
-                      <span className={`text-xs font-black ${
-                        isSunday
-                          ? 'text-slate-400'
+                return (
+                  <div
+                    key={dateStr}
+                    onDragOver={e => {
+                      if (!isAdmin || isSunday) return;
+                      e.preventDefault();
+                      if (dragOverDate !== dateStr) setDragOverDate(dateStr);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverDate === dateStr) setDragOverDate(null);
+                    }}
+                    onDrop={async e => {
+                      e.preventDefault();
+                      setDragOverDate(null);
+                      if (!isAdmin) return;
+                      const payload = e.dataTransfer.getData('text/plain') || '';
+                      if (payload.startsWith('teacher:')) {
+                        await handleDropTeacherOnDate(dateStr, payload.replace('teacher:', ''));
+                      } else if (draggingTeacherId) {
+                        await handleDropTeacherOnDate(dateStr, draggingTeacherId);
+                      } else if (payload.startsWith('event:')) {
+                        await handleDropEventOnDate(payload.replace('event:', ''), dateStr);
+                      } else if (draggingEventId) {
+                        await handleDropEventOnDate(draggingEventId, dateStr);
+                      }
+                      setDraggingTeacherId(null);
+                      setDraggingEventId(null);
+                    }}
+                    onClick={() => {
+                      if (isSunday) return;
+                      setCalendarAddModal({
+                        isOpen: true,
+                        date: dateStr,
+                        teacherId: isAdmin ? (teachers[0]?.id ? String(teachers[0].id) : '') : String(currentUser.teacherId || ''),
+                        reason: onlinePalette.courseName || '線上運動課',
+                        startTime: onlinePalette.startTime || '09:00',
+                        endTime: onlinePalette.endTime || '10:00',
+                        eventType: isAdmin ? 'course' : 'pending',
+                        isRepeat: false,
+                        endDate: dateStr,
+                        note: ''
+                      });
+                    }}
+                    className={`min-h-[108px] p-2 border-r border-b flex flex-col gap-1 transition-colors ${
+                      isSunday
+                        ? 'border-slate-100 bg-slate-100/70 text-slate-400 cursor-not-allowed'
+                        : isDragTarget
+                          ? 'border-indigo-400 bg-indigo-50 ring-2 ring-inset ring-indigo-400 cursor-copy'
                           : hol
-                            ? 'text-rose-800'
+                            ? 'morandi-holiday-cell border-2 cursor-pointer'
                             : isTodayCell
-                              ? 'px-1.5 py-0.5 rounded-md bg-indigo-600 text-white'
-                              : 'text-slate-700'
-                      }`}>
-                        {dayNum}
-                      </span>
-                      {isTodayCell && (
-                        <span className="text-[10px] font-black text-indigo-700">今天</span>
+                              ? 'border-indigo-300 bg-indigo-50/50 ring-2 ring-inset ring-indigo-400 cursor-pointer'
+                              : 'border-slate-100 hover:bg-slate-50/80 cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex justify-between items-center gap-1">
+                      <div className="flex items-center gap-1">
+                        <span className={`text-xs font-black ${
+                          isSunday
+                            ? 'text-slate-400'
+                            : hol
+                              ? 'text-rose-800'
+                              : isTodayCell
+                                ? 'px-1.5 py-0.5 rounded-md bg-indigo-600 text-white'
+                                : 'text-slate-700'
+                        }`}>
+                          {dayNum}
+                        </span>
+                        {isTodayCell && (
+                          <span className="text-[10px] font-black text-indigo-700">今天</span>
+                        )}
+                      </div>
+                      {isSunday && <span className="text-[9px] font-semibold text-slate-400">休</span>}
+                      {!isSunday && hol && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-rose-600 text-white font-black truncate shadow-2xs">
+                          🏮 {hol}
+                        </span>
                       )}
                     </div>
-                    {isSunday && <span className="text-[9px] font-semibold text-slate-400">休</span>}
-                    {!isSunday && hol && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-rose-600 text-white font-black truncate shadow-2xs">
-                        🏮 {hol}
-                      </span>
+                    {!isSunday && hol && dayEvents.length === 0 && (
+                      <div className="my-auto text-center py-2 px-1 rounded-lg bg-white/75 border border-rose-300 text-[11px] font-black text-rose-800">
+                        放假停課日
+                      </div>
                     )}
-                  </div>
-                  {!isSunday && hol && dayEvents.length === 0 && (
-                    <div className="my-auto text-center py-2 px-1 rounded-lg bg-white/75 border border-rose-300 text-[11px] font-black text-rose-800">
-                      放假停課日
-                    </div>
-                  )}
-                  {dayEvents.map(ev => {
-                    const tObj = teachers.find(t => String(t.id) === String(ev.teacherId));
-                    const tName = tObj?.name || '未指派';
-                    const { startTime: evStart, endTime: evEnd } = getSlotStartEnd(ev.slotIndices);
-                    return (
-                      <div
-                        key={ev.id}
-                        draggable={isAdmin}
-                        onDragStart={e => {
-                          if (!isAdmin) return;
-                          e.stopPropagation();
-                          setDraggingEventId(ev.id);
-                          setDraggingTeacherId(null);
-                          e.dataTransfer.setData('text/plain', `event:${ev.id}`);
-                        }}
-                        onDragOver={e => {
-                          if (!isAdmin || !draggingTeacherId) return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }}
-                        onDrop={async e => {
-                          if (!isAdmin) return;
-                          const payload = e.dataTransfer.getData('text/plain') || '';
-                          if (payload.startsWith('teacher:') || draggingTeacherId) {
+                    {dayEvents.map(ev => {
+                      const tObj = teachers.find(t => String(t.id) === String(ev.teacherId));
+                      const tName = tObj?.name || '未指派';
+                      const { startTime: evStart, endTime: evEnd } = getSlotStartEnd(ev.slotIndices);
+                      return (
+                        <div
+                          key={ev.id}
+                          draggable={isAdmin}
+                          onDragStart={e => {
+                            if (!isAdmin) return;
+                            e.stopPropagation();
+                            setDraggingEventId(ev.id);
+                            setDraggingTeacherId(null);
+                            e.dataTransfer.setData('text/plain', `event:${ev.id}`);
+                          }}
+                          onDragOver={e => {
+                            if (!isAdmin || !draggingTeacherId) return;
                             e.preventDefault();
                             e.stopPropagation();
-                            setDragOverDate(null);
-                            const newTId = payload.startsWith('teacher:') ? payload.replace('teacher:', '') : draggingTeacherId;
-                            await handleDropTeacherOnEvent(ev, newTId);
-                            setDraggingTeacherId(null);
-                          }
-                        }}
-                        onClick={e => {
-                          e.stopPropagation();
-                          handleSlotClick(ev.teacherId, ev.date, ev.slotIndices[0] || 0);
-                        }}
-                        title={isAdmin ? `${tName}｜${evStart}~${evEnd} ${ev.reason}（點擊編輯；或拖曳老師卡片到此處替換老師；或拖曳此課程到別天改期）` : `${tName}｜${evStart}~${evEnd} ${ev.reason}（點擊提出異動申請）`}
-                        className={`px-1.5 py-1 rounded-lg border transition-colors ${
-                          ev.status === 'pending'
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 leading-tight">
-                          <span className="flex items-center gap-1 min-w-0">
-                            <span className={`w-3.5 h-3.5 rounded ${tObj?.avatar || 'bg-slate-700'} text-white text-[8px] font-black flex items-center justify-center shrink-0`}>
-                              {String(tName)[0]}
+                          }}
+                          onDrop={async e => {
+                            if (!isAdmin) return;
+                            const payload = e.dataTransfer.getData('text/plain') || '';
+                            if (payload.startsWith('teacher:') || draggingTeacherId) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverDate(null);
+                              const newTId = payload.startsWith('teacher:') ? payload.replace('teacher:', '') : draggingTeacherId;
+                              await handleDropTeacherOnEvent(ev, newTId);
+                              setDraggingTeacherId(null);
+                            }
+                          }}
+                          onClick={e => {
+                            e.stopPropagation();
+                            handleSlotClick(ev.teacherId, ev.date, ev.slotIndices[0] || 0);
+                          }}
+                          title={isAdmin ? `${tName}｜${evStart}~${evEnd} ${ev.reason}（點擊編輯；或拖曳老師卡片到此處替換老師；或拖曳此課程到別天改期）` : `${tName}｜${evStart}~${evEnd} ${ev.reason}（點擊提出異動申請）`}
+                          className={`px-1.5 py-1 rounded-lg border transition-colors ${
+                            ev.status === 'pending'
+                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 leading-tight">
+                            <span className="flex items-center gap-1 min-w-0">
+                              <span className={`w-3.5 h-3.5 rounded ${tObj?.avatar || 'bg-slate-700'} text-white text-[8px] font-black flex items-center justify-center shrink-0`}>
+                                {String(tName)[0]}
+                              </span>
+                              <span className="text-[11px] font-black truncate">{tName}</span>
                             </span>
-                            <span className="text-[11px] font-black truncate">{tName}</span>
-                          </span>
-                          <span className="text-[9px] font-bold opacity-75 shrink-0">{evStart}</span>
+                            <span className="text-[9px] font-bold opacity-75 shrink-0">{evStart}</span>
+                          </div>
+                          <div className="text-[9px] font-medium opacity-80 truncate mt-0.5 leading-tight">
+                            {ev.status === 'pending' ? '⏳ ' : ''}{ev.reason}
+                          </div>
                         </div>
-                        <div className="text-[9px] font-medium opacity-80 truncate mt-0.5 leading-tight">
-                          {ev.status === 'pending' ? '⏳ ' : ''}{ev.reason}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
@@ -2951,7 +2942,7 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h2 className="text-xl font-black text-slate-900">開課專案管理清單</h2>
@@ -3310,7 +3301,7 @@ export default function App() {
       : ptGroups.filter(g => String(g.teacherId) === String(currentUser.teacherId));
 
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
@@ -3489,8 +3480,8 @@ export default function App() {
       const subtotalPaid = isCat0 ? records.reduce((s, r) => s + (r.paidStatus === 'paid' ? (Number(r.amount) || 0) : 0), 0) : 0;
 
       return (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-full min-w-0">
+          <div className="px-4 sm:px-5 py-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
             <div className="flex items-center gap-2.5">
               <span className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center ${badgeCls}`}>{badge}</span>
               <h3 className="text-sm font-black text-slate-900">{title}</h3>
@@ -3531,7 +3522,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto w-full">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50/40 text-slate-400 border-b border-slate-100">
                 <tr>
@@ -3652,7 +3643,7 @@ export default function App() {
     };
 
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-5">
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-xl font-black text-slate-900">
@@ -3871,12 +3862,12 @@ export default function App() {
         )}
 
         {isAdmin && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-full min-w-0">
+            <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
               <h3 className="text-sm font-black text-slate-900">全體人員薪資結構總覽表（{selectedPayrollMonth}）</h3>
               <span className="text-[11px] text-slate-400">點選「對帳明細」可展開個人專屬對帳單與複製確認公告</span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto w-full">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50/50 text-slate-500 border-b border-slate-200">
                   <tr>
@@ -4018,6 +4009,7 @@ export default function App() {
       const endDateStr = String(g.isBatch ? g.endDate : g.date);
       return endDateStr < todayStr;
     });
+    const canSeeSalaryRate = canAdminAccess('payroll');
 
     const filteredGroups = groupedEvents
       .filter(g => {
@@ -4056,9 +4048,9 @@ export default function App() {
     })();
 
     return (
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="max-w-7xl mx-auto w-full min-w-0 space-y-6">
         {pendingGroups.length > 0 && (
-          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 space-y-3">
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3">
             <h3 className="text-base font-black text-amber-900 flex items-center gap-2">
               <AlertCircle size={18} className="text-amber-600" /> 待審核異動與代課申請 ({pendingGroups.length})
             </h3>
@@ -4137,15 +4129,19 @@ export default function App() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2"><Users size={18} className="text-indigo-600" /> 講師名單、信箱、時薪與登入密碼設定</h3>
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Users size={18} className="text-indigo-600" /> {canSeeSalaryRate ? '講師名單、信箱、時薪與登入密碼設定' : '講師名單、信箱與登入密碼設定'}
+            </h3>
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-60 overflow-y-auto">
               {teachers.map(t => (
                 <div key={t.id} className="p-3 flex justify-between items-center text-xs hover:bg-slate-50">
                   <div>
                     <div className="font-bold text-slate-900">
                       {t.name}
-                      <span className="ml-2 text-indigo-700 font-semibold">${t.defaultRate || 800}/hr</span>
+                      {canSeeSalaryRate && (
+                        <span className="ml-2 text-indigo-700 font-semibold">${t.defaultRate || 800}/hr</span>
+                      )}
                       <span className="ml-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
                         🔑 密碼：{t.passcode || '0000'}
                       </span>
@@ -4178,7 +4174,7 @@ export default function App() {
                   id: newId,
                   name: newTeacherForm.name.trim(),
                   email: newTeacherForm.email.trim(),
-                  defaultRate: Number(newTeacherForm.defaultRate) || 800,
+                  defaultRate: canSeeSalaryRate ? (Number(newTeacherForm.defaultRate) || 800) : 800,
                   passcode: String(newTeacherForm.passcode || '').trim() || '0000',
                   avatar: ['bg-[#7A848D]', 'bg-[#976666]', 'bg-[#A9B7AA]', 'bg-[#93939B]', 'bg-[#999EA2]', 'bg-[#C09D9B]'][teachers.length % 6]
                 });
@@ -4191,13 +4187,15 @@ export default function App() {
               <input value={newTeacherForm.email} onChange={e => setNewTeacherForm({ ...newTeacherForm, email: e.target.value })} placeholder="Email 信箱" className="p-2.5 border border-slate-200 rounded-xl" />
               <input value={newTeacherForm.passcode} onChange={e => setNewTeacherForm({ ...newTeacherForm, passcode: e.target.value })} placeholder="登入密碼（如身分證後4碼，預設0000）" className="p-2.5 border border-slate-200 rounded-xl" />
               <div className="flex gap-1.5">
-                <input type="number" value={newTeacherForm.defaultRate} onChange={e => setNewTeacherForm({ ...newTeacherForm, defaultRate: e.target.value })} placeholder="時薪" className="w-24 p-2.5 border border-slate-200 rounded-xl" />
-                <button type="submit" className="flex-1 bg-slate-900 text-white font-bold rounded-xl">新增講師</button>
+                {canSeeSalaryRate && (
+                  <input type="number" value={newTeacherForm.defaultRate} onChange={e => setNewTeacherForm({ ...newTeacherForm, defaultRate: e.target.value })} placeholder="時薪" className="w-24 p-2.5 border border-slate-200 rounded-xl" />
+                )}
+                <button type="submit" className="flex-1 py-2.5 bg-slate-900 text-white font-bold rounded-xl">新增講師</button>
               </div>
             </form>
           </div>
 
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2"><CheckSquare size={18} className="text-indigo-600" /> 快速批次排課 / 鎖定無法排課</h3>
             <form
               onSubmit={async e => {
@@ -4332,7 +4330,7 @@ export default function App() {
 
         {/* 管理員帳號、密碼與功能權限管理（僅最高管理員可見與修改） */}
         {isSuperAdmin && (
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -4516,7 +4514,7 @@ export default function App() {
         )}
 
         {/* 國定假日與公休停課日管理 */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -4789,7 +4787,7 @@ export default function App() {
         </div>
 
         {/* 排程異動與批次管理清單 */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -5002,14 +5000,14 @@ export default function App() {
   // 9. 主框架與所有 Modals
   // ==========================================
   return (
-    <div className="morandi-app min-h-screen bg-slate-50 text-slate-900 font-sans pb-14">
+    <div className="morandi-app min-h-screen w-full max-w-full bg-slate-50 text-slate-900 font-sans pb-14">
       <MorandiThemeStyle />
 
       {/* 莫蘭迪深霧霾藍灰頂部導覽列 */}
-      <header className="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="bg-slate-900 text-white sticky top-0 z-40 shadow-md w-full">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+            <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <CalendarDays size={18} />
             </div>
             <div>
@@ -5018,7 +5016,7 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="flex flex-wrap items-center gap-1 text-xs">
+          <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1 text-xs overflow-x-auto pb-0.5 lg:pb-0">
             {[
               { key: 'home', label: isAdmin ? '教師週課表' : '我的週課表', show: isAdmin ? canAdminAccess('home') : true },
               { key: 'calendar', label: '線上課月曆', show: isAdmin ? canAdminAccess('calendar') : true },
@@ -5031,7 +5029,7 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setCurrentView(item.key)}
-                className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   currentView === item.key
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -5047,8 +5045,8 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 font-bold">
+          <div className="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 text-xs">
+            <span className="px-2 sm:px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 font-bold truncate max-w-[120px] sm:max-w-none">
               {currentUser.role === 'admin' ? '🛡️ ' : '👤 '}{currentUser.name}
             </span>
             <button
@@ -5058,7 +5056,7 @@ export default function App() {
                 setSelectedTeacher(null);
                 setSelection(null);
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white font-bold flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white font-bold flex items-center gap-1 transition-colors shrink-0"
             >
               <LogOut size={13} /> 登出
             </button>
@@ -5072,12 +5070,12 @@ export default function App() {
       </datalist>
 
       {/* 主內容區 */}
-      <main className="p-4 sm:p-6">
+      <main className="px-2.5 py-3 sm:p-6 w-full max-w-full min-w-0">
         {isAdmin && !canAdminAccess(currentView) ? (
           <div className="max-w-lg mx-auto bg-white p-8 rounded-2xl border border-slate-200 text-center space-y-3 shadow-2xs">
             <Shield size={32} className="mx-auto text-slate-400" />
             <h3 className="text-base font-black text-slate-900">尚未開放此功能權限</h3>
-            <p className="text-xs text-slate-500">請從上方導覽列切換至已開放的功能分頁，或聯繫主管理員調整權限。</p>
+            <p className="text-xs text-slate-500">請從上方導覽列切換至已開放的功能分頁，或聯繫最高管理員調整權限。</p>
           </div>
         ) : (
           <>
@@ -5091,16 +5089,17 @@ export default function App() {
         )}
       </main>
 
+      {/* 對帳與未分類偵錯中心 Modal */}
       {debugModalOpen && isAdmin && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[135] p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 border border-slate-200">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[135] p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5 border border-slate-200">
             <div className="flex justify-between items-start border-b border-slate-100 pb-3">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-black">對帳偵錯中心</span>
                   <span className="text-xs font-bold text-slate-400">檢查月份：{selectedPayrollMonth}</span>
                 </div>
-                <h3 className="text-lg font-black text-slate-900 mt-1">開課專案 · 線上課 · 重訓 vs. 教練薪資對帳檢查</h3>
+                <h3 className="text-base sm:text-lg font-black text-slate-900 mt-1">開課專案 · 線上課 · 重訓 vs. 教練薪資對帳檢查</h3>
               </div>
               <button type="button" onClick={() => setDebugModalOpen(false)} className="text-slate-400 hover:text-slate-700"><XCircle size={22} /></button>
             </div>
@@ -5188,7 +5187,7 @@ export default function App() {
                           <select
                             value={selectedTarget}
                             onChange={e => setDebugCourseMapping(prev => ({ ...prev, [g.courseName]: e.target.value }))}
-                            className="flex-1 min-w-[200px] p-2 border border-slate-200 rounded-lg bg-white font-semibold"
+                            className="flex-1 min-w-[180px] p-2 border border-slate-200 rounded-lg bg-white font-semibold"
                           >
                             <option value="">-- 選擇要歸併至哪一個「開課專案」或「重訓組別」 --</option>
                             <optgroup label="📁 開課專案清單">
@@ -5509,7 +5508,7 @@ export default function App() {
 
       {/* 1. 新增 / 編輯開課專案 Modal */}
       {courseModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[100] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[100] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -5650,7 +5649,7 @@ export default function App() {
                 showAlert(`儲存專案時發生錯誤：${err?.message || '請稍後再試'}`);
               }
             }}
-            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200"
+            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">{courseModal.id ? '編輯開課專案' : '新增開課專案'}</h3>
@@ -5947,8 +5946,8 @@ export default function App() {
 
       {/* 2. 重訓學員組別 Modal */}
       {ptModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[105] p-4 backdrop-blur-xs">
-          <form onSubmit={handleSavePtGroup} className="bg-white rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[105] p-3 sm:p-4 backdrop-blur-xs">
+          <form onSubmit={handleSavePtGroup} className="bg-white rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">{ptModal.id ? '重訓課程登記與編輯' : '新增重訓學員組別'}</h3>
               <button type="button" onClick={() => setPtModal({ ...ptModal, isOpen: false })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
@@ -6053,7 +6052,7 @@ export default function App() {
 
       {/* 3. 新增 / 編輯薪資請款項目 Modal */}
       {payrollModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[110] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[110] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6080,7 +6079,7 @@ export default function App() {
               }
               setPayrollModal({ ...payrollModal, isOpen: false });
             }}
-            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs"
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">{payrollModal.id ? '編輯請款 / 薪資明細' : '新增請款 / 薪資明細'}</h3>
@@ -6184,8 +6183,8 @@ export default function App() {
 
       {/* 4. 固定薪資與常用項目樣板管理 Modal */}
       {templateModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[115] p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200 text-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[115] p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200 text-xs">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-black text-slate-900">固定薪資與常用項目樣板</h3>
@@ -6260,8 +6259,8 @@ export default function App() {
 
       {/* 5. 個人專屬薪資對帳單 Modal */}
       {statementModal.isOpen && statementSummary && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 border border-slate-200">
             <div className="flex justify-between items-start border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold text-indigo-600 uppercase">個人薪資對帳明細單</span>
@@ -6298,7 +6297,7 @@ export default function App() {
 
             <div className="space-y-2 text-xs">
               {statementSummary.records.map(r => (
-                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center">
+                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center gap-2">
                   <div>
                     <span className={`px-1.5 py-0.5 rounded font-bold mr-2 ${r.isAutoBonus ? 'bg-purple-100 text-purple-800' : 'bg-slate-100'}`}>
                       {r.isAutoBonus ? '🌟 Bonus' : r.category === '0' ? '代墊' : r.category === '1' ? '行政' : '教課'}
@@ -6306,7 +6305,7 @@ export default function App() {
                     <span className="font-semibold text-slate-800">{r.description}</span>
                     {r.category === '0' && r.paidStatus === 'paid' && <span className="ml-2 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">已先付款</span>}
                   </div>
-                  <span className={`font-black ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                  <span className={`font-black shrink-0 ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
                     ${Number(r.amount).toLocaleString()}
                   </span>
                 </div>
@@ -6335,8 +6334,8 @@ export default function App() {
 
       {/* 6. 專案分類管理 Modal */}
       {tagManagerModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[130] p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-6 space-y-4">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[130] p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-4 sm:p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">管理專案分類</h3>
@@ -6437,9 +6436,9 @@ export default function App() {
         </div>
       )}
 
-      {/* 7. 課表單筆新增 / 月曆新增 / 編輯排程 / 講師編輯 / 疑問回報 Modals */}
+      {/* 7.1 課表單筆新增 Modal */}
       {addModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6458,7 +6457,7 @@ export default function App() {
               setSelection(null);
               if (res.isPending) showAlert('已送出排課申請，等待管理員審核確認！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">新增時段排程</h3>
@@ -6570,8 +6569,9 @@ export default function App() {
         </div>
       )}
 
+      {/* 7.2 月曆新增排程 Modal */}
       {calendarAddModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[122] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[122] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6589,7 +6589,7 @@ export default function App() {
               setCalendarAddModal({ ...calendarAddModal, isOpen: false });
               if (res.isPending) showAlert('已送出排課申請，等待管理員審核確認！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">月曆新增排程（{calendarAddModal.date}）</h3>
@@ -6639,8 +6639,9 @@ export default function App() {
         </div>
       )}
 
+      {/* 7.3 編輯排程紀錄 Modal */}
       {adminEditModal.isOpen && adminEditModal.group && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[124] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[124] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6681,7 +6682,7 @@ export default function App() {
                 showAlert(adminEditModal.isSubstitute ? '已送出代課申請，等待管理員審核確認！' : '已送出修改申請，等待管理員審核確認！');
               }
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">編輯排程紀錄</h3>
@@ -6808,9 +6809,9 @@ export default function App() {
         </div>
       )}
 
-      {/* 7.65 編輯管理員帳號、密碼與功能權限 Modal */}
+      {/* 7.4 編輯管理員帳號、密碼與功能權限 Modal（僅最高管理員可見與操作） */}
       {adminAccountModal.isOpen && adminAccountModal.admin && isSuperAdmin && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[133] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[133] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6847,7 +6848,7 @@ export default function App() {
               setAdminAccountModal({ isOpen: false, admin: null, name: '', username: '', password: '', permissions: ALL_ADMIN_PERMISSION_KEYS });
               showAlert('已成功更新管理員帳號、密碼與權限設定！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-1.5">
@@ -6938,7 +6939,7 @@ export default function App() {
 
       {/* 7.5 一鍵排入整期線上課 Modal */}
       {onlineTermModal.isOpen && isAdmin && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[128] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[128] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -6992,7 +6993,7 @@ export default function App() {
               setOnlineTermModal({ ...onlineTermModal, isOpen: false });
               showAlert(`已成功排入整期線上課共 ${toCreate.length} 堂${overlapCount ? `（另略過 ${overlapCount} 筆衝堂）` : ''}！`);
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
@@ -7288,7 +7289,7 @@ export default function App() {
 
       {/* 7.6 編輯講師資料與登入密碼 Modal */}
       {teacherEditModal.isOpen && teacherEditModal.teacher && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[132] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[132] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -7298,13 +7299,13 @@ export default function App() {
                 ...t,
                 name: teacherEditModal.name.trim(),
                 email: teacherEditModal.email.trim(),
-                defaultRate: Number(teacherEditModal.defaultRate) || 800,
+                defaultRate: canAdminAccess('payroll') ? (Number(teacherEditModal.defaultRate) || 800) : (t.defaultRate || 800),
                 passcode: String(teacherEditModal.passcode || '').trim() || '0000'
               });
               setTeacherEditModal({ isOpen: false, teacher: null, name: '', email: '', defaultRate: 800, passcode: '' });
               showAlert('已更新講師資料與登入密碼！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">編輯講師資料</h3>
@@ -7337,17 +7338,19 @@ export default function App() {
                   className="w-full p-2.5 border border-slate-200 rounded-xl"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="font-semibold text-slate-600 block mb-1">預設時薪 ($)</label>
-                  <input
-                    type="number"
-                    required
-                    value={teacherEditModal.defaultRate}
-                    onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })}
-                    className="w-full p-2.5 border border-slate-200 rounded-xl font-bold"
-                  />
-                </div>
+              <div className={`grid ${canAdminAccess('payroll') ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                {canAdminAccess('payroll') && (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">預設時薪 ($)</label>
+                    <input
+                      type="number"
+                      required
+                      value={teacherEditModal.defaultRate}
+                      onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })}
+                      className="w-full p-2.5 border border-slate-200 rounded-xl font-bold"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="font-semibold text-slate-600 block mb-1">登入密碼 (預設 0000)</label>
                   <input
@@ -7378,7 +7381,7 @@ export default function App() {
 
       {/* 7.7 講師回報薪資明細疑問 Modal */}
       {teacherNoteModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[134] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[134] p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={async e => {
               e.preventDefault();
@@ -7396,7 +7399,7 @@ export default function App() {
               setTeacherNoteModal({ isOpen: false, month: '', note: '' });
               showAlert('已將您的疑問回報給管理員，管理員確認後將為您調整！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">回報薪資明細疑問</h3>
@@ -7450,8 +7453,8 @@ export default function App() {
         ).length;
 
         return (
-          <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[150] p-4 backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-6 space-y-4 text-xs">
+          <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[150] p-3 sm:p-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-4 sm:p-6 space-y-4 text-xs">
               <div className="flex justify-between items-start border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
                   <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
@@ -7542,8 +7545,8 @@ export default function App() {
 
       {/* 8. 通用提示、確認與安全複製文字預覽對話框 */}
       {dialog.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[200] p-4 backdrop-blur-xs">
-          <div className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 space-y-4">
+        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[200] p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 space-y-4">
             <p className="text-sm font-bold text-slate-800 whitespace-pre-line">{dialog.message}</p>
             {dialog.copyText && (
               <div className="space-y-2">
