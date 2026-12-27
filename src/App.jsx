@@ -425,6 +425,9 @@ const DEFAULT_LINE_TOPIC_PROMOS = {
 const DEFAULT_LINE_CONFIG = {
   sendMode: 'push_teacher',
   autoSendTime: '18:00',
+  gasWebAppUrl: '',
+  adminReminderTime: '14:00',
+  websiteUrl: '',
   defaultOnlineGreeting: '大家晚上好～明天的課程預告來囉！',
   defaultOnlineMeetFooter: '🔗 Google Meet 上課連結將於課前 10 分鐘發送至本群組，並保留於對話中方便點擊。邀請大家提早幾分鐘上線暖身，明天見囉！',
   defaultPhysicalGreeting: '大哥大姐下午好！😊',
@@ -466,14 +469,38 @@ const buildPhysicalProjectBubbleText = ({ dateStr, title, greeting, sessions, ca
     String(greeting || DEFAULT_LINE_CONFIG.defaultPhysicalGreeting).trim(),
     `提醒各位同學，明天 ${formatShortDateWithDay(dateStr)} 的課程安排如下：`, ''
   ];
+  const baseCarryList = String(carryItems || '')
+    .split(/[、,，]/)
+    .map(x => x.trim())
+    .filter(Boolean);
+  const sessionEquipList = [];
+  const distinctEquipSigs = new Set();
   sessions.forEach(s => {
-    const equipStr = Array.isArray(s.equipments) && s.equipments.length > 0 ? `（${s.equipments.join('、')}）` : '';
+    const eqs = Array.isArray(s.equipments) ? s.equipments.map(x => String(x || '').trim()).filter(Boolean) : [];
+    const usableEqs = eqs.filter(x => x !== '無須器材');
+    distinctEquipSigs.add(usableEqs.join('、'));
+    usableEqs.forEach(eq => {
+      if (!sessionEquipList.includes(eq)) sessionEquipList.push(eq);
+    });
+  });
+  // 多堂且器材不同時，各時段旁保留區分提示；所有器材一律去重抓入下方「貼心攜帶」
+  const showEquipPerSession = sessions.length > 1 && distinctEquipSigs.size > 1;
+  sessions.forEach(s => {
+    const usableEqs = (Array.isArray(s.equipments) ? s.equipments : []).map(x => String(x || '').trim()).filter(x => x && x !== '無須器材');
+    const equipStr = showEquipPerSession && usableEqs.length > 0 ? `（${usableEqs.join('、')}）` : '';
     const subTag = s.subLabel ? ` ${s.subLabel}` : '';
     lines.push(`▪ ${normalizeDisplayTimeRange(s.displayTime)}${subTag}${equipStr}`);
   });
   if (String(extraNote || '').trim()) lines.push('', String(extraNote).trim());
   lines.push('', '────────────');
-  if (String(carryItems || '').trim()) lines.push(`🎒 貼心攜帶：${String(carryItems).trim()}`);
+  const mergedCarry = [...baseCarryList];
+  sessionEquipList.forEach(eq => {
+    if (!mergedCarry.includes(eq)) mergedCarry.push(eq);
+  });
+  if (mergedCarry.length > 0) lines.push(`🎒 貼心攜帶：${mergedCarry.join('、')}`);
+  else if (sessions.some(s => Array.isArray(s.equipments) && s.equipments.includes('無須器材'))) {
+    lines.push(`🎒 貼心攜帶：無須器材`);
+  }
   if (String(dressNote || '').trim()) lines.push(`👟 服裝提醒：${String(dressNote).trim()}`);
   if (String(closing || '').trim()) lines.push('', String(closing).trim());
   return lines.join('\n');
@@ -880,6 +907,8 @@ export default function App() {
         displayTime: String(batchData?.displayTime || '').trim(),
         courseTopic: String(batchData?.courseTopic || '').trim(),
         equipments: Array.isArray(batchData?.equipments) ? batchData.equipments : [],
+        isCancelled: Boolean(batchData?.isCancelled),
+        cancelReason: String(batchData?.cancelReason || '').trim(),
         originalTeacherId: batchData?.originalTeacherId || null,
         originalNote: batchData?.originalNote || '',
         createdBy, createdAt: creationTime, updatedAt: currentTime, archived: false
@@ -1151,7 +1180,7 @@ export default function App() {
 
   const reconciliationReport = useMemo(() => {
     const monthApprovedEvents = events.filter(
-      ev => String(ev?.date || '').startsWith(selectedPayrollMonth) && ev?.type === 'course' && ev?.status === 'approved'
+      ev => String(ev?.date || '').startsWith(selectedPayrollMonth) && ev?.type === 'course' && ev?.status === 'approved' && !ev?.isCancelled
     );
     const monthAllPayroll = payrollRecords.filter(r => r.month === selectedPayrollMonth);
     const ptGroupNameSet = new Set(ptGroups.map(g => normalizeCourseKey(g.name)));
@@ -1319,7 +1348,7 @@ export default function App() {
 
   const handleAutoSyncPayrollFromSchedule = async () => {
     const monthEvents = events.filter(
-      ev => String(ev?.date || '').startsWith(selectedPayrollMonth) && ev?.type === 'course' && ev?.status === 'approved'
+      ev => String(ev?.date || '').startsWith(selectedPayrollMonth) && ev?.type === 'course' && ev?.status === 'approved' && !ev?.isCancelled
     );
     if (monthEvents.length === 0) return showAlert(`${selectedPayrollMonth} 月份目前沒有已核准的上課排程可供結算。`);
 
@@ -1455,10 +1484,11 @@ export default function App() {
             const promo = lineConfig.topicPromos?.[rawTopic] || `一起來跟著${teacherName}動起來，讓身體更穩定、更有活力 😊`;
             const bubbleKey = `online_${ev.id}`;
             const stateKey = `${notifyDate}_${teacherId}_${bubbleKey}`;
-            const isHolidayCancel = Boolean(notifyHolidayModeGroups[stateKey]);
+            const isCancelledInDb = Boolean(ev.isCancelled);
+            const isHolidayCancel = notifyHolidayModeGroups[stateKey] !== undefined ? Boolean(notifyHolidayModeGroups[stateKey]) : isCancelledInDb;
             const defaultTitle = ev.reason || '線上課';
             const defaultText = isHolidayCancel
-              ? buildHolidayCancelBubbleText({ dateStr: notifyDate, title: ov.title || defaultTitle, greeting: ov.greeting || lineConfig.defaultHolidayGreeting, reason: notifyHolidayName || '公休停課', extraNote: notifyExtraNotes[stateKey] || '', closing: ov.closing || lineConfig.defaultHolidayClosing })
+              ? buildHolidayCancelBubbleText({ dateStr: notifyDate, title: ov.title || defaultTitle, greeting: ov.greeting || lineConfig.defaultHolidayGreeting, reason: ev.cancelReason || notifyHolidayName || '公休停課', extraNote: notifyExtraNotes[stateKey] || '', closing: ov.closing || lineConfig.defaultHolidayClosing })
               : buildOnlineClassBubbleText({ dateStr: notifyDate, teacherName, displayTime, topic: rawTopic, promo, equipments, greeting: ov.greeting || lineConfig.defaultOnlineGreeting, meetFooter: ov.meetFooter || lineConfig.defaultOnlineMeetFooter });
             forwardGroups.push({
               bubbleKey, stateKey, isOnline: true, isHolidayCancel, holidayName: notifyHolidayName || '',
@@ -1485,12 +1515,17 @@ export default function App() {
           const ov = (pg.matchedCourse && lineConfig.projectOverrides?.[pg.matchedCourse.id]) || {};
           const bubbleKey = `phys_${pg.groupKey}`;
           const stateKey = `${notifyDate}_${teacherId}_${bubbleKey}`;
-          const isHolidayCancel = Boolean(notifyHolidayModeGroups[stateKey]);
+          const isCancelledInDb = pg.events.length > 0 && pg.events.every(ev => Boolean(ev.isCancelled));
+          const isHolidayCancel = notifyHolidayModeGroups[stateKey] !== undefined ? Boolean(notifyHolidayModeGroups[stateKey]) : isCancelledInDb;
+          const dbCancelReason = pg.events.find(ev => ev.cancelReason)?.cancelReason || '';
           const computedTitle = String(ov.title || '').trim() || `週${dowLabel}${pg.baseName}課程提醒`;
           const defaultText = isHolidayCancel
-            ? buildHolidayCancelBubbleText({ dateStr: notifyDate, title: computedTitle, greeting: ov.greeting || lineConfig.defaultHolidayGreeting, reason: notifyHolidayName || '公休停課', extraNote: notifyExtraNotes[stateKey] || '', closing: ov.closing || lineConfig.defaultHolidayClosing })
+            ? buildHolidayCancelBubbleText({ dateStr: notifyDate, title: computedTitle, greeting: ov.greeting || lineConfig.defaultHolidayGreeting, reason: dbCancelReason || notifyHolidayName || '公休停課', extraNote: notifyExtraNotes[stateKey] || '', closing: ov.closing || lineConfig.defaultHolidayClosing })
             : buildPhysicalProjectBubbleText({
-                dateStr: notifyDate, title: computedTitle, greeting: ov.greeting || lineConfig.defaultPhysicalGreeting, sessions: pg.sessions,
+                dateStr: notifyDate,
+                title: computedTitle,
+                greeting: ov.greeting || lineConfig.defaultPhysicalGreeting,
+                sessions: pg.sessions,
                 carryItems: ov.carryItems !== undefined ? ov.carryItems : lineConfig.defaultPhysicalCarry,
                 dressNote: ov.dressNote !== undefined ? ov.dressNote : lineConfig.defaultPhysicalDress,
                 closing: ov.closing !== undefined ? ov.closing : lineConfig.defaultPhysicalClosing,
@@ -1531,6 +1566,30 @@ export default function App() {
     await setDoc(doc(db, 'settings', 'line_notify_config'), nextConfig);
   };
 
+  // 切換通知泡泡「停課版」時，同步將資料庫對應課表標記／解除「停課」
+  const handleToggleNotifyCancelGroup = async (group, nextCancelled) => {
+    if (!group) return;
+    const cancelReason = notifyHolidayName || '停課';
+    setNotifyHolidayModeGroups(p => ({ ...p, [group.stateKey]: Boolean(nextCancelled) }));
+    setNotifyCustomTexts(p => {
+      const next = { ...p };
+      delete next[group.stateKey];
+      const teacherPrefix = `${notifyDate}_`;
+      Object.keys(next).forEach(k => {
+        if (k.startsWith(teacherPrefix) && k.endsWith('__overview')) delete next[k];
+      });
+      return next;
+    });
+    for (const ev of (group.events || [])) {
+      await setDoc(doc(db, 'events', ev.id), {
+        ...ev,
+        isCancelled: Boolean(nextCancelled),
+        cancelReason: nextCancelled ? (ev.cancelReason || cancelReason) : '',
+        updatedAt: Date.now()
+      });
+    }
+  };
+
   const handleSaveNotifyDraft = async (bundle, targetStatus = 'scheduled', silent = false) => {
     if (!bundle) return;
     if (bundle.activeGroups.length === 0) {
@@ -1552,7 +1611,7 @@ export default function App() {
     });
     if (!silent) {
       showAlert(autoPush
-        ? `已核准！每日 ${lineConfig.autoSendTime} 排程將自動推播給 ${bundle.teacherName}（預估扣 ${bundle.estimatedQuota} 則）`
+        ? `已核准！Google Apps Script 排程抓到您已確認後，將自動推播給 ${bundle.teacherName}（預估扣 ${bundle.estimatedQuota} 則）`
         : `已儲存至雲端！當 ${bundle.teacherName} 傳送「明日課表」時即可免費領取（0 元不扣額度）`);
     }
   };
@@ -1567,19 +1626,29 @@ export default function App() {
       const allBubbles = [bundle.overviewText, ...bundle.activeGroups.map(g => g.finalText)].filter(t => String(t || '').trim());
       try {
         await handleSaveNotifyDraft(bundle, 'ready_reply', true);
-        const headers = { 'Content-Type': 'application/json' };
-        if (notifyApiSecret.trim()) headers['x-notify-secret'] = notifyApiSecret.trim();
-        const res = await fetch('/api/line-send', {
-          method: 'POST', headers,
-          body: JSON.stringify({ mode: 'immediate', date: notifyDate, teacherId: bundle.teacherId, teacherName: bundle.teacherName, lineUserId: bundle.teacher.lineUserId, bubbles: allBubbles })
-        });
+        const gasUrl = String(lineConfig.gasWebAppUrl || '').trim();
+        const targetUrl = gasUrl || '/api/line-send';
+        const payload = { mode: 'immediate', secret: notifyApiSecret.trim(), date: notifyDate, teacherId: bundle.teacherId, teacherName: bundle.teacherName, lineUserId: bundle.teacher.lineUserId, bubbles: allBubbles };
+        // 呼叫 Google Apps Script 時使用 text/plain 避開瀏覽器 CORS preflight 限制
+        const res = gasUrl
+          ? await fetch(targetUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify(payload)
+            })
+          : await fetch(targetUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...(notifyApiSecret.trim() ? { 'x-notify-secret': notifyApiSecret.trim() } : {}) },
+              body: JSON.stringify(payload)
+            });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data?.ok === false) throw new Error(data?.error || `HTTP ${res.status}（請確認已部署 api/line-send.js 至 Vercel）`);
-        const quotaUsed = Number(data?.quotaUsed || bundle.estimatedQuota);
+        if (!res.ok || data?.ok === false) throw new Error(data?.error || `HTTP ${res.status}（請確認已設定 Google Apps Script 網址並部署為所有人可存取）`);
+        const quotaUsed = Number(data?.quotaUsed) || bundle.estimatedQuota;
         const logId = `lnlog_${Date.now()}_${bundle.teacherId}`;
         await setDoc(doc(db, 'line_notify_logs', logId), {
           id: logId, date: notifyDate, teacherId: bundle.teacherId, teacherName: bundle.teacherName,
-          mode: 'push', status: 'sent', bubbleCount: allBubbles.length, quotaUsed, sentBy: currentUser?.name || '管理員', sentAt: Date.now(), error: ''
+          mode: 'push', status: 'sent', bubbleCount: allBubbles.length, quotaUsed,
+          sentBy: currentUser?.name || '管理員', sentAt: Date.now(), error: ''
         });
         await setDoc(doc(db, 'line_notify_drafts', bundle.draftId), {
           id: bundle.draftId, date: notifyDate, teacherId: bundle.teacherId, teacherName: bundle.teacherName,
@@ -1877,7 +1946,8 @@ export default function App() {
                         <div key={ev.id} className={`px-4 sm:px-5 py-3.5 flex flex-wrap justify-between items-center gap-3 text-xs hover:bg-slate-50/80 ${liveState === 'ongoing' ? 'bg-emerald-50/40' : ''}`}>
                           <div className="flex flex-wrap items-center gap-3">
                             <div className="w-20 shrink-0">
-                              {ev.type === 'unavailable' ? <span className="px-2 py-1 rounded-lg bg-slate-200 text-slate-600 font-bold text-[10px]">🚫 無法排課</span>
+                              {ev.isCancelled ? <span className="px-2 py-1 rounded-lg bg-rose-100 text-rose-700 border border-rose-300 font-bold text-[10px]">🚫 已停課</span>
+                                : ev.type === 'unavailable' ? <span className="px-2 py-1 rounded-lg bg-slate-200 text-slate-600 font-bold text-[10px]">🚫 無法排課</span>
                                 : liveState === 'ongoing' ? <span className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px]">● 進行中</span>
                                 : liveState === 'upcoming' ? <span className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[10px]">⏳ 待上課</span>
                                 : <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 font-semibold text-[10px]">✓ 已結束</span>}
@@ -1888,7 +1958,7 @@ export default function App() {
                             </div>
                             <div>
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-black text-sm text-slate-900">{ev.reason}</span>
+                                <span className={`font-black text-sm ${ev.isCancelled ? 'text-rose-700 line-through' : 'text-slate-900'}`}>{ev.reason}</span>
                                 {projectTag && <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">{projectTag}</span>}
                                 {ev.status === 'pending' && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">⏳ 待審核</span>}
                               </div>
@@ -2010,7 +2080,8 @@ export default function App() {
                           let content = null;
                           if (ev) {
                             const isFirst = [...(ev.slotIndices || [])].map(Number).sort((a, b) => a - b)[0] === slotIndex;
-                            if (ev.type === 'unavailable') { cls += 'bg-slate-200 border-slate-300 text-slate-600'; if (isFirst) content = <div className="text-[11px] font-bold truncate">🚫 {ev.reason}</div>; }
+                            if (ev.isCancelled) { cls += 'bg-rose-50 border-rose-300 text-rose-700 line-through'; if (isFirst) content = <div className="text-[11px] font-bold truncate">🚫 停課｜{ev.reason}</div>; }
+                            else if (ev.type === 'unavailable') { cls += 'bg-slate-200 border-slate-300 text-slate-600'; if (isFirst) content = <div className="text-[11px] font-bold truncate">🚫 {ev.reason}</div>; }
                             else if (ev.status === 'pending') { cls += 'bg-amber-100 border-amber-300 text-amber-900'; if (isFirst) content = <div className="text-[11px] font-bold truncate">⏳ {ev.reason}</div>; }
                             else { cls += 'bg-indigo-50 border-indigo-200 text-indigo-900 hover:bg-indigo-100'; if (isFirst) content = <div className="text-[11px] font-bold truncate">{ev.reason}</div>; }
                           } else if (isSel) { cls += 'bg-indigo-200 border-indigo-500 text-indigo-900'; content = <div className="text-[10px] font-black text-center">點選結束</div>; }
@@ -2035,10 +2106,10 @@ export default function App() {
                               {slotEvents.map(ev => {
                                 const tObj = teachers.find(t => String(t.id) === String(ev.teacherId));
                                 const isFirst = [...(ev.slotIndices || [])].map(Number).sort((a, b) => a - b)[0] === slotIndex;
-                                const pillCls = ev.type === 'unavailable' ? 'bg-slate-200 text-slate-700 border-slate-300' : ev.status === 'pending' ? 'bg-amber-100 text-amber-900 border-amber-300' : isFirst ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-indigo-50/70 text-indigo-700/80 border-indigo-100';
+                                const pillCls = ev.isCancelled ? 'bg-rose-50 text-rose-700 border-rose-300 line-through' : ev.type === 'unavailable' ? 'bg-slate-200 text-slate-700 border-slate-300' : ev.status === 'pending' ? 'bg-amber-100 text-amber-900 border-amber-300' : isFirst ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-indigo-50/70 text-indigo-700/80 border-indigo-100';
                                 return (
                                   <div key={ev.id} onClick={e => { e.stopPropagation(); handleSlotClick(ev.teacherId, ev.date, slotIndex); }} className={`px-1.5 py-0.5 rounded border text-[10px] font-bold truncate cursor-pointer ${pillCls}`}>
-                                    {ev.type === 'unavailable' ? '🚫 ' : ev.status === 'pending' ? '⏳ ' : ''}{tObj?.name || '未知'}：{isFirst ? ev.reason : '(上課中)'}
+                                    {ev.isCancelled ? '🚫 停課｜' : ev.type === 'unavailable' ? '🚫 ' : ev.status === 'pending' ? '⏳ ' : ''}{tObj?.name || '未知'}：{isFirst ? ev.reason : (ev.isCancelled ? '(停課)' : '(上課中)')}
                                   </div>
                                 );
                               })}
@@ -2237,7 +2308,7 @@ export default function App() {
                             }
                           }}
                           onClick={e => { e.stopPropagation(); handleSlotClick(ev.teacherId, ev.date, ev.slotIndices[0] || 0); }}
-                          className={`px-1.5 py-1 rounded-lg border ${ev.status === 'pending' ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'}`}
+                          className={`px-1.5 py-1 rounded-lg border ${ev.isCancelled ? 'bg-rose-50 text-rose-700 border-rose-300 line-through' : ev.status === 'pending' ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'}`}
                         >
                           <div className="flex items-center justify-between gap-1 leading-tight">
                             <span className="flex items-center gap-1 min-w-0">
@@ -2246,7 +2317,7 @@ export default function App() {
                             </span>
                             <span className="text-[9px] font-bold opacity-75 shrink-0">{ev.displayTime ? ev.displayTime.split(/[–~-]/)[0] : evStart}</span>
                           </div>
-                          <div className="text-[9px] opacity-80 truncate mt-0.5">{ev.status === 'pending' ? '⏳ ' : ''}{ev.reason}</div>
+                          <div className="text-[9px] opacity-80 truncate mt-0.5">{ev.isCancelled ? '🚫 停課｜' : ev.status === 'pending' ? '⏳ ' : ''}{ev.reason}</div>
                         </div>
                       );
                     })}
@@ -2455,10 +2526,11 @@ export default function App() {
                   const { startTime, endTime, hours } = getSlotStartEnd(ev.slotIndices);
                   const isPast = String(ev.date || '') < todayStr;
                   return (
-                    <div key={ev.id} className={`p-2.5 flex justify-between items-center hover:bg-slate-50 ${isPast ? 'opacity-60' : ''}`}>
+                    <div key={ev.id} className={`p-2.5 flex justify-between items-center hover:bg-slate-50 ${isPast ? 'opacity-60' : ''} ${ev.isCancelled ? 'bg-rose-50/50' : ''}`}>
                       <div>
                         <span className="font-black text-slate-400 mr-2">#{idx + 1}</span>
-                        <span className="font-bold text-slate-800">{ev.date}</span>
+                        <span className={`font-bold ${ev.isCancelled ? 'text-rose-700 line-through' : 'text-slate-800'}`}>{ev.date}</span>
+                        {ev.isCancelled && <span className="ml-1.5 px-1.5 rounded bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold">已停課</span>}
                         {String(ev.reason || '').trim() !== String(activeCourseDetail.name || '').trim() && <span className="ml-1.5 px-1.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">{ev.reason}</span>}
                         <span className="ml-2 text-slate-500">{startTime}~{endTime} ({hours}hr)</span>
                       </div>
@@ -3269,7 +3341,20 @@ export default function App() {
                 <div className="font-black text-rose-800"><span className="px-2 py-0.5 rounded bg-rose-600 text-white mr-2">🏮 假日停課警示</span>{notifyDate} 為【{notifyHolidayName}】，請確認是否略過或改發停課提醒！</div>
                 {notifyTeacherBundles.length > 0 && (
                   <div className="flex gap-2">
-                    <button type="button" onClick={() => { const n = { ...notifyHolidayModeGroups }; notifyTeacherBundles.forEach(b => b.forwardGroups.forEach(g => { n[g.stateKey] = true; })); setNotifyHolidayModeGroups(n); }} className="px-3 py-1.5 bg-rose-600 text-white rounded-lg font-bold">全部切停課提醒</button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        for (const b of notifyTeacherBundles) {
+                          for (const g of b.forwardGroups) {
+                            await handleToggleNotifyCancelGroup(g, true);
+                          }
+                        }
+                        showAlert(`已將 ${notifyDate} 所有課程同步標記為「停課」，並切換為停課提醒通知！`);
+                      }}
+                      className="px-3 py-1.5 bg-rose-600 text-white rounded-lg font-bold"
+                    >
+                      全部切停課提醒
+                    </button>
                     <button type="button" onClick={() => { const n = { ...notifySkipGroups }; notifyTeacherBundles.forEach(b => b.forwardGroups.forEach(g => { n[g.stateKey] = true; })); setNotifySkipGroups(n); }} className="px-3 py-1.5 bg-white text-rose-700 border border-rose-300 rounded-lg font-bold">全部略過不發</button>
                   </div>
                 )}
@@ -3315,9 +3400,13 @@ export default function App() {
                     {bundle.forwardGroups.map((g, gIdx) => (
                       <div key={g.bubbleKey} className={`p-3.5 rounded-2xl border space-y-2.5 flex flex-col ${g.isSkipped ? 'bg-slate-100 opacity-60 border-slate-300' : g.isHolidayCancel ? 'bg-rose-50/70 border-rose-300' : g.isOnline ? 'bg-indigo-50/60 border-indigo-200' : 'bg-emerald-50/40 border-emerald-200'}`}>
                         <div className="flex flex-wrap justify-between items-center gap-2">
-                          <span className="font-black text-slate-900"><span className={`px-2 py-0.5 rounded text-white text-[10px] mr-1.5 ${g.isHolidayCancel ? 'bg-rose-600' : g.isOnline ? 'bg-indigo-600' : 'bg-emerald-600'}`}>泡泡 {gIdx + 2}</span>{g.isOnline ? '線上課（獨立）' : `實體合併｜${g.shortName}`}</span>
+                          <span className="font-black text-slate-900">
+                            <span className={`px-2 py-0.5 rounded text-white text-[10px] mr-1.5 ${g.isHolidayCancel ? 'bg-rose-600' : g.isOnline ? 'bg-indigo-600' : 'bg-emerald-600'}`}>泡泡 {gIdx + 2}</span>
+                            {g.isOnline ? '線上課（獨立）' : `實體合併｜${g.shortName}`}
+                            {g.isHolidayCancel && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">已同步課表停課</span>}
+                          </span>
                           <div className="flex items-center gap-2 text-[10px] font-bold">
-                            <label className="flex items-center gap-1 text-rose-700 cursor-pointer"><input type="checkbox" checked={g.isHolidayCancel} onChange={e => setNotifyHolidayModeGroups(p => ({ ...p, [g.stateKey]: e.target.checked }))} className="accent-rose-600" />停課版</label>
+                            <label className="flex items-center gap-1 text-rose-700 cursor-pointer"><input type="checkbox" checked={g.isHolidayCancel} onChange={e => handleToggleNotifyCancelGroup(g, e.target.checked)} className="accent-rose-600" />停課版</label>
                             <label className="flex items-center gap-1 text-slate-600 cursor-pointer"><input type="checkbox" checked={g.isSkipped} onChange={e => setNotifySkipGroups(p => ({ ...p, [g.stateKey]: e.target.checked }))} />略過</label>
                             <button type="button" onClick={() => handleSafeCopyWithPreview(g.finalText, `已複製「${g.title}」`)} className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-slate-700">複製轉傳</button>
                           </div>
@@ -3366,7 +3455,7 @@ export default function App() {
                       </div>
                       <textarea rows={2} value={selectedProjOv.closing !== undefined ? selectedProjOv.closing : ''} onChange={e => updateProjectOverride(selectedProj.id, { closing: e.target.value })} placeholder={`結尾語（預設：${lineConfig.defaultPhysicalClosing}）`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
                     </>
-                  ) : <textarea rows={3} value={selectedProjOv.meetFooter !== undefined ? selectedProjOv.meetFooter : ''} onChange={e => updateProjectOverride(selectedProj.id, { meetFooter: e.target.value })} placeholder={`Google Meet 結尾提醒`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />}
+                  ) : <textarea rows={3} value={selectedProjOv.meetFooter !== undefined ? selectedProjOv.meetFooter : ''} onChange={e => updateProjectOverride(selectedProj.id, { meetFooter: e.target.value })} placeholder="Google Meet 結尾提醒" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />}
                 </div>
               )}
             </div>
@@ -3401,36 +3490,87 @@ export default function App() {
 
         {notifySubTab === 'bindings' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <div className="flex flex-wrap justify-between items-center gap-2">
-                <h3 className="text-base font-black text-slate-900">老師 LINE 綁定狀態（{boundCount} / {teachers.length}）</h3>
-                <button type="button" onClick={() => handleSafeCopyWithPreview(buildTeacherBindingAnnouncementText(), '已備妥「老師 LINE 綁定教學公告」')} className="px-3 py-1.5 bg-indigo-600 text-white rounded-xl font-bold flex items-center gap-1"><Copy size={13} /> 複製綁定教學公告</button>
-              </div>
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                {teachers.map(t => {
-                  const isBound = Boolean(String(t.lineUserId || '').trim());
-                  return (
-                    <div key={t.id} className="p-3 flex flex-wrap justify-between items-center gap-2 hover:bg-slate-50">
-                      <div>
-                        <div className="font-bold text-slate-900 flex items-center gap-2"><span>{t.name}</span>{isBound ? <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px]">✓ 已綁定</span> : <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">未綁定</span>}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">{isBound ? `userId：${t.lineUserId}` : `請傳送：綁定 ${t.name}`}</div>
+            <div className="lg:col-span-7 space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">管理員 LINE 綁定（接收「尚未確認」催辦提醒）</h3>
+                    <p className="text-[11px] text-slate-400">綁定後，若下午 {lineConfig.adminReminderTime || '14:00'} 尚未確認明日通知，系統會私訊提醒您前往網站確認</p>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {admins.map(a => {
+                    const isBound = Boolean(String(a.lineUserId || '').trim());
+                    const canEditBind = isSuperAdmin || String(currentUser?.id || '') === String(a.id);
+                    return (
+                      <div key={a.id} className="p-3 flex flex-wrap justify-between items-center gap-2 hover:bg-slate-50">
+                        <div>
+                          <div className="font-bold text-slate-900 flex items-center gap-2">
+                            <span>{a.name}</span>
+                            {isBound ? <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px]">✓ 已綁定</span> : <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">未綁定</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-mono">{isBound ? `userId：${a.lineUserId}` : `請傳送：綁定管理員 ${a.username}`}</div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button type="button" onClick={() => handleSafeCopyWithPreview(`綁定管理員 ${a.username}`, `已複製管理員綁定指令`)} className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg font-bold">複製指令</button>
+                          {isBound && canEditBind && (
+                            <button type="button" onClick={() => showConfirm(`確定解除「${a.name}」的管理員 LINE 綁定嗎？`, () => setDoc(doc(db, 'admins', String(a.id)), { ...a, lineUserId: '' }))} className="px-2.5 py-1.5 bg-rose-50 text-rose-700 rounded-lg font-bold">解除綁定</button>
+                          )}
+                        </div>
                       </div>
-                      <button type="button" onClick={() => setTeacherEditModal({ isOpen: true, teacher: t, name: t.name, email: t.email || '', defaultRate: t.defaultRate || 800, passcode: t.passcode || '', lineUserId: t.lineUserId || '' })} className="px-2.5 py-1.5 bg-slate-100 rounded-lg font-bold">編輯 / 解除</button>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <h3 className="text-base font-black text-slate-900">老師 LINE 綁定狀態（{boundCount} / {teachers.length}）</h3>
+                  <button type="button" onClick={() => handleSafeCopyWithPreview(buildTeacherBindingAnnouncementText(), '已備妥「老師 LINE 綁定教學公告」')} className="px-3 py-1.5 bg-indigo-600 text-white rounded-xl font-bold flex items-center gap-1"><Copy size={13} /> 複製綁定教學公告</button>
+                </div>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {teachers.map(t => {
+                    const isBound = Boolean(String(t.lineUserId || '').trim());
+                    return (
+                      <div key={t.id} className="p-3 flex flex-wrap justify-between items-center gap-2 hover:bg-slate-50">
+                        <div>
+                          <div className="font-bold text-slate-900 flex items-center gap-2"><span>{t.name}</span>{isBound ? <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px]">✓ 已綁定</span> : <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">未綁定</span>}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">{isBound ? `userId：${t.lineUserId}` : `請傳送：綁定 ${t.name}`}</div>
+                        </div>
+                        <button type="button" onClick={() => setTeacherEditModal({ isOpen: true, teacher: t, name: t.name, email: t.email || '', defaultRate: t.defaultRate || 800, passcode: t.passcode || '', lineUserId: t.lineUserId || '' })} className="px-2.5 py-1.5 bg-slate-100 rounded-lg font-bold">編輯 / 解除</button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
             <div className="lg:col-span-5 space-y-4">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-                <h3 className="text-sm font-black text-slate-900">🔐 推播 API 驗證密碼（選填）</h3>
-                <input type="password" value={notifyApiSecret} onChange={e => { setNotifyApiSecret(e.target.value); try { sessionStorage.setItem('lohas_notify_secret', e.target.value); } catch (err) {} }} placeholder="輸入與 Vercel NOTIFY_API_SECRET 相同密碼" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono" />
+                <h3 className="text-sm font-black text-slate-900">⚙️ Google Apps Script 網站連動設定</h3>
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">GAS 網頁應用程式網址（/exec）</label>
+                    <input value={lineConfig.gasWebAppUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, gasWebAppUrl: e.target.value })} placeholder="https://script.google.com/macros/s/.../exec" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">本網站網址（附在管理員提醒訊息中）</label>
+                    <input value={lineConfig.websiteUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, websiteUrl: e.target.value })} placeholder={typeof window !== 'undefined' ? window.location.origin : 'https://您的網址.vercel.app'} className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">未確認提醒時間（搭配 GAS 觸發器時間）</label>
+                    <input type="time" value={lineConfig.adminReminderTime || '14:00'} onChange={e => saveLineConfig({ ...lineConfig, adminReminderTime: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">推播 API 驗證密碼（選填，與 GAS NOTIFY_API_SECRET 相同）</label>
+                    <input type="password" value={notifyApiSecret} onChange={e => { setNotifyApiSecret(e.target.value); try { sessionStorage.setItem('lohas_notify_secret', e.target.value); } catch (err) {} }} placeholder="選填密碼" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono" />
+                  </div>
+                </div>
               </div>
               <div className="bg-indigo-50/70 p-5 rounded-2xl border border-indigo-200 space-y-2 text-[11px] text-slate-700 leading-relaxed">
-                <h3 className="text-sm font-black text-indigo-900">🚀 Vercel 與 Google Apps Script 部署速查</h3>
-                <p>1. 將右側指南 <code>line_notification_setup.md</code> 中的 <code>api/line-send.js</code>、<code>api/line-webhook.js</code> 放進專案 <code>api/</code> 資料夾並部署至 Vercel。</p>
-                <p>2. 設定環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code>、<code>LINE_CHANNEL_SECRET</code>、<code>FIREBASE_SERVICE_ACCOUNT_JSON</code>、<code>NOTIFY_API_SECRET</code>。</p>
-                <p>3. 至 LINE Developers 開啟 Use webhook，並於 Google Apps Script 設定每日 18:00 觸發器。</p>
+                <h3 className="text-sm font-black text-indigo-900">🚀 Google Apps Script 連動速查（免 Vercel API）</h3>
+                <p>1. 將右側指南 <code>line_notification_setup.md</code> 中的完整 <code>Code.gs</code> 貼進 Google Apps Script 並填妥指令碼屬性。</p>
+                <p>2. 部署為網頁應用程式（誰可以存取：<strong>所有人</strong>），把 <code>/exec</code> 網址同時貼到 LINE Webhook 與上方欄位。</p>
+                <p>3. 設定兩組時間觸發器：<strong>下午 2 點</strong> 執行 <code>checkAndRemindAdmin</code>（未確認就催管理員），<strong>每 15 分鐘</strong> 執行 <code>sendConfirmedToTeachers</code>（抓到確認就推給老師）。</p>
               </div>
             </div>
           </div>
@@ -3978,7 +4118,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: 編輯排程（已修復！含 LINE 對外時間、主題、器材與代課申請） */}
+      {/* Modal: 編輯排程（含 LINE 對外時間、主題、器材與代課申請） */}
       {adminEditModal.isOpen && adminEditModal.group && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[124] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -4001,6 +4141,7 @@ export default function App() {
                 daysOfWeek: adminEditModal.group.isBatch ? adminEditModal.daysOfWeek : [parseLocalDate(adminEditModal.startDate).getDay()],
                 startTime: adminEditModal.startTime, endTime: adminEditModal.endTime, eventType: isAdmin ? adminEditModal.type : 'pending',
                 note: finalNote, displayTime: adminEditModal.displayTime, courseTopic: adminEditModal.courseTopic, equipments: adminEditModal.equipments,
+                isCancelled: Boolean(adminEditModal.group.events[0]?.isCancelled), cancelReason: String(adminEditModal.group.events[0]?.cancelReason || ''),
                 originalTeacherId, originalNote
               }, targetTeacherId, adminEditModal.group.isBatch ? adminEditModal.group.id : null, adminEditModal.group.sortTime, adminEditModal.group.createdBy, adminEditModal.group.isBatch ? null : adminEditModal.group.id, !adminEditModal.group.isBatch);
               if (!res.success) return showAlert(res.msg);
@@ -4033,7 +4174,7 @@ export default function App() {
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="font-bold text-slate-700">📲 LINE 課程提醒設定（選填）</div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input value={adminEditModal.displayTime || ''} onChange={e => setAdminEditModal({ ...adminEditModal, displayTime: e.target.value })} placeholder={`對外時間如 08:50–09:40`} className="p-2 border border-slate-200 rounded-lg bg-white font-semibold" />
+                  <input value={adminEditModal.displayTime || ''} onChange={e => setAdminEditModal({ ...adminEditModal, displayTime: e.target.value })} placeholder="對外時間如 08:50–09:40" className="p-2 border border-slate-200 rounded-lg bg-white font-semibold" />
                   <input list="line-topic-list" value={adminEditModal.courseTopic || ''} onChange={e => setAdminEditModal({ ...adminEditModal, courseTopic: e.target.value })} placeholder="課程主題（如 肌力平衡）" className="p-2 border border-slate-200 rounded-lg bg-white font-semibold" />
                   <datalist id="line-topic-list">{Object.keys(lineConfig.topicPromos || {}).map(t => <option key={t} value={t} />)}</datalist>
                 </div>
@@ -4054,7 +4195,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: 最高管理員編輯子管理員帳密與權限（已完整補回！） */}
+      {/* Modal: 最高管理員編輯子管理員帳密與權限 */}
       {adminAccountModal.isOpen && adminAccountModal.admin && isSuperAdmin && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[133] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -4195,7 +4336,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: 講師回報薪資明細疑問（已完整補回！） */}
+      {/* Modal: 講師回報薪資明細疑問 */}
       {teacherNoteModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[134] p-3 sm:p-4 backdrop-blur-xs">
           <form
@@ -4217,7 +4358,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: 刪除開課專案連動確認（已完整補回！） */}
+      {/* Modal: 刪除開課專案連動確認 */}
       {deleteCourseModal.isOpen && deleteCourseModal.course && (() => {
         const c = deleteCourseModal.course;
         const cName = String(c.name || '').trim();
@@ -4242,7 +4383,18 @@ export default function App() {
       {/* Modal: LINE 通知單堂快速微調 */}
       {notifyEventEditModal.isOpen && notifyEventEditModal.event && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[160] p-3 sm:p-4 backdrop-blur-xs">
-          <form onSubmit={async e => { e.preventDefault(); const ev = notifyEventEditModal.event; await setDoc(doc(db, 'events', ev.id), { ...ev, displayTime: String(notifyEventEditModal.displayTime || '').trim(), courseTopic: String(notifyEventEditModal.courseTopic || '').trim(), equipments: Array.isArray(notifyEventEditModal.equipments) ? notifyEventEditModal.equipments : [], note: String(notifyEventEditModal.note || '').trim(), updatedAt: Date.now() }); setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' }); }} className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs">
+          <form onSubmit={async e => {
+            e.preventDefault();
+            const ev = notifyEventEditModal.event;
+            await setDoc(doc(db, 'events', ev.id), { ...ev, displayTime: String(notifyEventEditModal.displayTime || '').trim(), courseTopic: String(notifyEventEditModal.courseTopic || '').trim(), equipments: Array.isArray(notifyEventEditModal.equipments) ? notifyEventEditModal.equipments : [], note: String(notifyEventEditModal.note || '').trim(), updatedAt: Date.now() });
+            setNotifyCustomTexts(p => {
+              const next = { ...p };
+              const prefix = `${ev.date}_${ev.teacherId}_`;
+              Object.keys(next).forEach(k => { if (k.startsWith(prefix)) delete next[k]; });
+              return next;
+            });
+            setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' });
+          }} className="bg-white p-5 sm:p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3"><div><h3 className="text-base font-black">調整通知顯示資訊</h3><p className="text-[11px] text-slate-500">{notifyEventEditModal.event.date} · {notifyEventEditModal.event.reason}</p></div><button type="button" onClick={() => setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' })} className="text-slate-400"><XCircle size={20} /></button></div>
             <div className="grid grid-cols-2 gap-3">
               <input value={notifyEventEditModal.displayTime} onChange={e => setNotifyEventEditModal({ ...notifyEventEditModal, displayTime: e.target.value })} placeholder="對外時間 08:50–09:40" className="p-2.5 border border-slate-200 rounded-xl font-bold" />
@@ -4250,6 +4402,7 @@ export default function App() {
               <datalist id="notify-topic-modal-list">{Object.keys(lineConfig.topicPromos || {}).map(t => <option key={t} value={t} />)}</datalist>
             </div>
             <div className="space-y-2">
+              <div className="text-[11px] font-bold text-slate-500">勾選後將自動抓入泡泡「🎒 貼心攜帶／準備器材」欄位：</div>
               <div className="flex flex-wrap gap-1.5">
                 {(lineConfig.equipments || []).map(eq => {
                   const active = (notifyEventEditModal.equipments || []).includes(eq);
