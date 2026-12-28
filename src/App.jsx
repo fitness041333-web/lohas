@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Calendar, Clock, ChevronLeft, ChevronRight, CalendarDays,
   Trash2, Edit3, Plus, CheckSquare, Shield, LogOut, AlertCircle,
   Users, CheckCircle2, XCircle, Copy, Archive, RotateCcw,
-  History, Dumbbell, Award, Search, Send, Layers, Sparkles
+  History, Dumbbell, Award, Search, Send, Layers, Sparkles, Video
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
@@ -244,6 +244,7 @@ for (let h = 8; h < 21; h++) {
 }
 const END_TIMES = [...TIMES, '21:00'];
 const DAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+const ONLINE_WEEKDAYS = [1, 2, 3, 4, 5, 6];
 
 const TAIWAN_HOLIDAYS = {
   '2025-01-01': '元旦', '2025-01-28': '除夕', '2025-01-29': '春節',
@@ -276,6 +277,14 @@ const getCurrentMonthStr = () => {
 };
 
 const getTomorrowDateStr = () => formatDateLocal(new Date(Date.now() + 86400000));
+
+const getNextDateForWeekday = (targetDow, baseDateStr = getTomorrowDateStr()) => {
+  const base = parseLocalDate(baseDateStr);
+  if (isNaN(base.getTime())) return getTomorrowDateStr();
+  const diff = (Number(targetDow) - base.getDay() + 7) % 7;
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diff);
+  return formatDateLocal(d);
+};
 
 const getCurrentWeek = (baseDate) => {
   const curr = new Date(baseDate);
@@ -327,7 +336,7 @@ const getBonusRateByHours = (rawHours) => {
   return { rate: 0, label: '0%', roundedHours: r };
 };
 
-// 全半形正規化與主專案／子班別（如 永春 -> 永春B/C/D、永春活力館 -> 永春活力館-A/B/C/D）智慧對應
+// 全半形正規化與主專案／子班別智慧對應
 const normalizeCourseKey = (str) => String(str || '')
   .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
   .replace(/\u3000/g, ' ')
@@ -491,7 +500,7 @@ const parseBulkHolidayText = (rawText, defaultName = '公休停課') => {
 };
 
 // ==========================================
-// 1.5 LINE 課程提醒通知常數與文案產生器
+// 1.5 LINE 課程提醒通知常數、規則判定與文案產生器
 // ==========================================
 const DEFAULT_LINE_EQUIPMENTS = ['瑜珈墊', '彈力帶', '彈力球', '小啞鈴/寶特瓶', '毛巾', '瑜珈磚', '水壺', '無須器材'];
 const DEFAULT_LINE_GREETINGS = [
@@ -531,7 +540,17 @@ const DEFAULT_LINE_CONFIG = {
   greetings: DEFAULT_LINE_GREETINGS,
   equipments: DEFAULT_LINE_EQUIPMENTS,
   topicPromos: DEFAULT_LINE_TOPIC_PROMOS,
-  projectOverrides: {}
+  projectOverrides: {},
+  // 新增：同專案依「老師」個別設定器材／貼心攜帶／問候語／服裝／結尾語（key: `${courseId}__${teacherId}`）
+  projectTeacherOverrides: {},
+  // 新增：線上課專屬通知區（不需綁開課專案模組）
+  onlineTeacherDefaults: {}, // key: `${teacherId}` -> { topic, promo, displayTime, equipments, greeting, extraNote, meetFooter }
+  onlineWeeklyRules: {}      // key: `${dow}_${teacherId}` -> { topic, promo, displayTime, equipments, greeting, extraNote, meetFooter }
+};
+
+const hasAnyOverrideValue = (obj) => {
+  if (!obj || typeof obj !== 'object') return false;
+  return Object.values(obj).some(v => Array.isArray(v) ? v.length > 0 : Boolean(String(v || '').trim()));
 };
 
 const formatShortDateWithDay = (dateStr) => {
@@ -544,18 +563,106 @@ const normalizeDisplayTimeRange = (raw) => String(raw || '').replace(/\s*[~～-]
 const isOnlineCourseEvent = (ev, matchedCourse) =>
   String(ev?.reason || '').includes('線上') || matchedCourse?.projectTag === '線上課';
 
-const buildOnlineClassBubbleText = ({ dateStr, teacherName, displayTime, topic, promo, equipments, greeting, meetFooter }) => [
-  String(greeting || DEFAULT_LINE_CONFIG.defaultOnlineGreeting).trim(),
-  '',
-  String(promo || `${teacherName}要來帶大家啦！一起輕鬆動一動，讓身體更穩定、更有活力 😊`).trim(),
-  '',
-  `📅 日期時間｜${formatShortDateWithDay(dateStr)} ${normalizeDisplayTimeRange(displayTime)}`,
-  `👤 授課老師｜@${teacherName}${String(topic || '').trim() ? `（${String(topic).trim()}）` : ''}`,
-  `🎒 準備器材｜${Array.isArray(equipments) && equipments.length > 0 ? equipments.join('、') : '無須器材'}`,
-  '',
-  '────────────',
-  String(meetFooter || DEFAULT_LINE_CONFIG.defaultOnlineMeetFooter).trim()
-].join('\n');
+// 取得線上課專屬通知規則（優先順序：單堂設定 → 老師×星期幾規則 → 該老師通用預設 → 主題宣傳庫／全站預設）
+const resolveOnlineNotificationFields = ({ ev, lineConfig, teacherId, teacherName, dow, scheduleTime, matchedCourse, extraNoteInput }) => {
+  const weeklyKey = `${dow}_${teacherId}`;
+  const weeklyRule = lineConfig.onlineWeeklyRules?.[weeklyKey] || {};
+  const teacherDef = lineConfig.onlineTeacherDefaults?.[String(teacherId)] || {};
+  const projOv = (matchedCourse && lineConfig.projectOverrides?.[matchedCourse.id]) || {};
+
+  const hasWeeklyRule = hasAnyOverrideValue(weeklyRule);
+  const hasTeacherDef = hasAnyOverrideValue(teacherDef);
+  const evTopic = String(ev?.courseTopic || '').trim();
+  const evPromo = String(ev?.coursePromo || '').trim();
+  const evTime = String(ev?.displayTime || '').trim();
+  const evEquips = Array.isArray(ev?.equipments) ? ev.equipments.filter(Boolean) : [];
+  const hasEvOverride = Boolean(evTopic || evPromo || evTime || evEquips.length > 0);
+
+  const ruleTopic = String(weeklyRule.topic || teacherDef.topic || '').trim();
+  const fallbackReasonTopic = String(ev?.reason || '').replace(/線上(運動)?課?[-–—\s]*/g, '').trim();
+  const topic = evTopic || ruleTopic || fallbackReasonTopic || '肌力平衡';
+
+  const rulePromo = String(weeklyRule.promo || teacherDef.promo || '').trim();
+  const isTopicChangedThisSession = Boolean(evTopic && ruleTopic && evTopic !== ruleTopic);
+  const promo = evPromo
+    || (!isTopicChangedThisSession && rulePromo ? rulePromo : '')
+    || lineConfig.topicPromos?.[topic]
+    || `一起來跟著${teacherName}動起來，讓身體更穩定、更有活力 😊`;
+
+  const displayTime = evTime || String(weeklyRule.displayTime || teacherDef.displayTime || '').trim() || scheduleTime;
+  const equipments = evEquips.length > 0
+    ? evEquips
+    : (Array.isArray(weeklyRule.equipments) && weeklyRule.equipments.length > 0)
+      ? weeklyRule.equipments
+      : (Array.isArray(teacherDef.equipments) && teacherDef.equipments.length > 0)
+        ? teacherDef.equipments
+        : [];
+
+  const greeting = String(weeklyRule.greeting || teacherDef.greeting || projOv.greeting || lineConfig.defaultOnlineGreeting).trim();
+  const meetFooter = String(weeklyRule.meetFooter || teacherDef.meetFooter || projOv.meetFooter || lineConfig.defaultOnlineMeetFooter).trim();
+  const ruleExtraNote = String(weeklyRule.extraNote || teacherDef.extraNote || '').trim();
+  const combinedExtraNote = [ruleExtraNote, String(extraNoteInput || '').trim()].filter(Boolean).join('\n');
+
+  let sourceLabel = '';
+  if (hasEvOverride) sourceLabel = '✏️ 單堂已客製';
+  else if (hasWeeklyRule) sourceLabel = `🎯 週${DAY_LABELS[dow]}專屬模板`;
+  else if (hasTeacherDef) sourceLabel = `🎯 ${teacherName}通用模板`;
+
+  return {
+    topic,
+    promo,
+    displayTime,
+    equipments,
+    greeting,
+    meetFooter,
+    ruleExtraNote,
+    combinedExtraNote,
+    sourceLabel,
+    hasWeeklyRule,
+    hasTeacherDef,
+    hasEvOverride
+  };
+};
+
+// 尋找該老師最近一次（優先同星期幾）填過主題／器材的線上課，方便一鍵套用上週內容
+const findLastOnlineEventForTeacher = (events, courses, teacherId, currentDateStr, currentEventId) => {
+  const curD = parseLocalDate(currentDateStr);
+  const curDow = curD.getDay();
+  const candidates = events.filter(ev => {
+    if (!ev || ev.id === currentEventId || ev.type !== 'course') return false;
+    if (String(ev.teacherId) !== String(teacherId)) return false;
+    if (String(ev.date || '') >= String(currentDateStr || '')) return false;
+    if (!isOnlineCourseEvent(ev, findMatchingCourse(courses, ev.reason))) return false;
+    const hasTopic = Boolean(String(ev.courseTopic || '').trim());
+    const hasPromo = Boolean(String(ev.coursePromo || '').trim());
+    const hasEq = Array.isArray(ev.equipments) && ev.equipments.length > 0;
+    return hasTopic || hasPromo || hasEq;
+  }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+  if (candidates.length === 0) return null;
+  const sameDowRecent = candidates.find(ev => {
+    const diffDays = (curD - parseLocalDate(ev.date)) / 86400000;
+    return parseLocalDate(ev.date).getDay() === curDow && diffDays <= 28;
+  });
+  return sameDowRecent || candidates[0];
+};
+
+const buildOnlineClassBubbleText = ({ dateStr, teacherName, displayTime, topic, promo, equipments, greeting, meetFooter, extraNote }) => {
+  const lines = [
+    String(greeting || DEFAULT_LINE_CONFIG.defaultOnlineGreeting).trim(),
+    '',
+    String(promo || `${teacherName}要來帶大家啦！一起輕鬆動一動，讓身體更穩定、更有活力 😊`).trim(),
+    '',
+    `📅 日期時間｜${formatShortDateWithDay(dateStr)} ${normalizeDisplayTimeRange(displayTime)}`,
+    `👤 授課老師｜@${teacherName}${String(topic || '').trim() ? `（${String(topic).trim()}）` : ''}`,
+    `🎒 準備器材｜${Array.isArray(equipments) && equipments.length > 0 ? equipments.join('、') : '無須器材'}`
+  ];
+  if (String(extraNote || '').trim()) {
+    lines.push('', String(extraNote).trim());
+  }
+  lines.push('', '────────────', String(meetFooter || DEFAULT_LINE_CONFIG.defaultOnlineMeetFooter).trim());
+  return lines.join('\n');
+};
 
 const buildPhysicalProjectBubbleText = ({ dateStr, title, greeting, sessions, carryItems, dressNote, closing, extraNote }) => {
   const lines = [
@@ -565,7 +672,10 @@ const buildPhysicalProjectBubbleText = ({ dateStr, title, greeting, sessions, ca
     `提醒各位同學，明天 ${formatShortDateWithDay(dateStr)} 的課程安排如下：`,
     ''
   ];
-  const baseCarryList = String(carryItems || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+  const rawCarry = String(carryItems || '').trim();
+  const baseCarryList = (rawCarry === '無' || rawCarry === '無須' || rawCarry === '無須攜帶' || rawCarry === '無須器材')
+    ? []
+    : rawCarry.split(/[、,，]/).map(x => x.trim()).filter(Boolean);
   const sessionEquipList = [];
   const distinctEquipSigs = new Set();
 
@@ -593,14 +703,14 @@ const buildPhysicalProjectBubbleText = ({ dateStr, title, greeting, sessions, ca
   if (String(extraNote || '').trim()) lines.push('', String(extraNote).trim());
   lines.push('', '────────────');
 
-  // 將單堂選填/新增的器材自動去重合併進「貼心攜帶」
+  // 將單堂/該老師專屬器材自動去重合併進「貼心攜帶」
   const mergedCarry = [...baseCarryList];
   sessionEquipList.forEach(eq => {
     if (!mergedCarry.includes(eq)) mergedCarry.push(eq);
   });
   if (mergedCarry.length > 0) {
     lines.push(`🎒 貼心攜帶：${mergedCarry.join('、')}`);
-  } else if (sessions.some(s => Array.isArray(s.equipments) && s.equipments.includes('無須器材'))) {
+  } else if (sessions.some(s => Array.isArray(s.equipments) && s.equipments.includes('無須器材')) || rawCarry === '無須器材' || rawCarry === '無') {
     lines.push(`🎒 貼心攜帶：無須器材`);
   }
 
@@ -722,6 +832,11 @@ export default function App() {
   const [lineNotifyDrafts, setLineNotifyDrafts] = useState([]);
   const [lineNotifyLogs, setLineNotifyLogs] = useState([]);
 
+  // 防連擊寫入 Firestore（大幅減少編輯模板時的寫入額度消耗）
+  const lineSaveTimerRef = useRef(null);
+  const latestLineConfigRef = useRef(DEFAULT_LINE_CONFIG);
+  const isLineConfigDirtyRef = useRef(false);
+
   // 課表與月曆視圖狀態
   const [selectedTeacher, setSelectedTeacher] = useState(null);
   const [selectedTeacherIds, setSelectedTeacherIds] = useState([]);
@@ -825,7 +940,8 @@ export default function App() {
 
   // LINE 通知視圖狀態
   const [notifyDate, setNotifyDate] = useState(getTomorrowDateStr());
-  const [notifySubTab, setNotifySubTab] = useState('preview');
+  const [notifySubTab, setNotifySubTab] = useState('preview'); // 'preview' | 'online' | 'templates' | 'bindings' | 'logs'
+  const [notifyPreviewFilter, setNotifyPreviewFilter] = useState('all'); // 'all' | 'online' | 'physical'
   const [notifyApiSecret, setNotifyApiSecret] = useState(() => {
     try { return sessionStorage.getItem('lohas_notify_secret') || ''; } catch (e) { return ''; }
   });
@@ -835,11 +951,30 @@ export default function App() {
   const [notifyHolidayModeGroups, setNotifyHolidayModeGroups] = useState({});
   const [notifyExtraNotes, setNotifyExtraNotes] = useState({});
   const [notifySelectedProjectId, setNotifySelectedProjectId] = useState('');
+  const [notifyProjectTeacherId, setNotifyProjectTeacherId] = useState('__shared__');
+  const [notifyAddExtraTeacherId, setNotifyAddExtraTeacherId] = useState('');
+  const [notifyProjEquipInput, setNotifyProjEquipInput] = useState('');
+  const [notifyOnlineTeacherId, setNotifyOnlineTeacherId] = useState('');
+  const [notifyOnlineWeekday, setNotifyOnlineWeekday] = useState('default'); // 'default' | 1..6
+  const [notifyOnlineEquipInput, setNotifyOnlineEquipInput] = useState('');
   const [newEquipTag, setNewEquipTag] = useState('');
   const [newGreetingText, setNewGreetingText] = useState('');
   const [newTopicForm, setNewTopicForm] = useState({ name: '', promo: '' });
   const [notifyEventEditModal, setNotifyEventEditModal] = useState({
-    isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: ''
+    isOpen: false,
+    event: null,
+    isOnline: false,
+    courseId: '',
+    courseName: '',
+    teacherId: '',
+    teacherName: '',
+    displayTime: '',
+    courseTopic: '',
+    coursePromo: '',
+    equipments: [],
+    extraEquip: '',
+    note: '',
+    saveAsDefault: false
   });
 
   // 通用與編輯 Modals 狀態
@@ -867,6 +1002,19 @@ export default function App() {
       setIsLoading(false);
     });
     return onAuthStateChanged(auth, setFbUser);
+  }, []);
+
+  useEffect(() => {
+    latestLineConfigRef.current = lineConfig;
+  }, [lineConfig]);
+
+  useEffect(() => () => {
+    if (lineSaveTimerRef.current) {
+      clearTimeout(lineSaveTimerRef.current);
+      if (isLineConfigDirtyRef.current) {
+        setDoc(doc(db, 'settings', 'line_notify_config'), latestLineConfigRef.current).catch(() => {});
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -915,7 +1063,7 @@ export default function App() {
         setDismissedAnomalyKeys(snap.exists() && Array.isArray(snap.data()?.keys) ? snap.data().keys : []);
       }, onErr('debug_dismissed_anomalies')),
       onSnapshot(doc(db, 'settings', 'line_notify_config'), snap => {
-        if (snap.exists()) {
+        if (snap.exists() && !lineSaveTimerRef.current) {
           const data = snap.data() || {};
           setLineConfig({
             ...DEFAULT_LINE_CONFIG,
@@ -923,7 +1071,10 @@ export default function App() {
             greetings: Array.isArray(data.greetings) && data.greetings.length > 0 ? data.greetings : DEFAULT_LINE_CONFIG.greetings,
             equipments: Array.isArray(data.equipments) && data.equipments.length > 0 ? data.equipments : DEFAULT_LINE_CONFIG.equipments,
             topicPromos: data.topicPromos && typeof data.topicPromos === 'object' ? { ...DEFAULT_LINE_CONFIG.topicPromos, ...data.topicPromos } : DEFAULT_LINE_CONFIG.topicPromos,
-            projectOverrides: data.projectOverrides && typeof data.projectOverrides === 'object' ? data.projectOverrides : {}
+            projectOverrides: data.projectOverrides && typeof data.projectOverrides === 'object' ? data.projectOverrides : {},
+            projectTeacherOverrides: data.projectTeacherOverrides && typeof data.projectTeacherOverrides === 'object' ? data.projectTeacherOverrides : {},
+            onlineTeacherDefaults: data.onlineTeacherDefaults && typeof data.onlineTeacherDefaults === 'object' ? data.onlineTeacherDefaults : {},
+            onlineWeeklyRules: data.onlineWeeklyRules && typeof data.onlineWeeklyRules === 'object' ? data.onlineWeeklyRules : {}
           });
         }
       }, onErr('line_notify_config')),
@@ -1134,6 +1285,7 @@ export default function App() {
         note: finalNote,
         displayTime: String(batchData?.displayTime || '').trim(),
         courseTopic: String(batchData?.courseTopic || '').trim(),
+        coursePromo: String(batchData?.coursePromo || '').trim(),
         equipments: Array.isArray(batchData?.equipments) ? batchData.equipments : [],
         isCancelled: Boolean(batchData?.isCancelled),
         cancelReason: String(batchData?.cancelReason || '').trim(),
@@ -1795,6 +1947,7 @@ export default function App() {
 
   // ==========================================
   // 6.5 LINE 課程提醒通知多泡泡分組與推播邏輯
+  //     （支援「線上課專屬區」＋「同專案依老師個別器材／提醒」）
   // ==========================================
   const notifyHolidayName = getHolidayName(notifyDate);
   const notifyPendingEvents = useMemo(
@@ -1811,7 +1964,8 @@ export default function App() {
       const tId = String(ev.teacherId || '');
       (byTeacher[tId] = byTeacher[tId] || []).push(ev);
     });
-    const dowLabel = DAY_LABELS[parseLocalDate(notifyDate).getDay()] || '';
+    const dow = parseLocalDate(notifyDate).getDay();
+    const dowLabel = DAY_LABELS[dow] || '';
 
     return Object.keys(byTeacher).sort((a, b) => {
       const iA = teachers.findIndex(t => String(t.id) === a);
@@ -1826,15 +1980,23 @@ export default function App() {
       byTeacher[teacherId].forEach(ev => {
         const mc = findMatchingCourse(courses, ev.reason);
         const { startTime, endTime } = getSlotStartEnd(ev.slotIndices);
-        const displayTime = String(ev.displayTime || '').trim() || `${startTime}–${endTime}`;
-        const equipments = Array.isArray(ev.equipments) ? ev.equipments : [];
+        const scheduleTime = `${startTime}–${endTime}`;
 
         if (isOnlineCourseEvent(ev, mc)) {
-          const rawTopic = String(ev.courseTopic || '').trim() || String(ev.reason || '').replace(/線上(運動)?課?[-–—\s]*/g, '').trim() || '肌力平衡';
-          const ov = (mc && lineConfig.projectOverrides?.[mc.id]) || {};
-          const promo = lineConfig.topicPromos?.[rawTopic] || `一起來跟著${teacherName}動起來，讓身體更穩定、更有活力 😊`;
           const bubbleKey = `online_${ev.id}`;
           const stateKey = `${notifyDate}_${teacherId}_${bubbleKey}`;
+          const resolved = resolveOnlineNotificationFields({
+            ev,
+            lineConfig,
+            teacherId,
+            teacherName,
+            dow,
+            scheduleTime,
+            matchedCourse: mc,
+            extraNoteInput: notifyExtraNotes[stateKey] || ''
+          });
+          const lastOnlineEv = findLastOnlineEventForTeacher(events, courses, teacherId, notifyDate, ev.id);
+
           const isHolidayCancel = notifyHolidayModeGroups[stateKey] !== undefined
             ? Boolean(notifyHolidayModeGroups[stateKey])
             : Boolean(ev.isCancelled);
@@ -1842,21 +2004,22 @@ export default function App() {
           const defaultText = isHolidayCancel
             ? buildHolidayCancelBubbleText({
                 dateStr: notifyDate,
-                title: ov.title || defaultTitle,
-                greeting: ov.greeting || lineConfig.defaultHolidayGreeting,
+                title: defaultTitle,
+                greeting: lineConfig.defaultHolidayGreeting,
                 reason: ev.cancelReason || notifyHolidayName || '公休停課',
                 extraNote: notifyExtraNotes[stateKey] || '',
-                closing: ov.closing || lineConfig.defaultHolidayClosing
+                closing: lineConfig.defaultHolidayClosing
               })
             : buildOnlineClassBubbleText({
                 dateStr: notifyDate,
                 teacherName,
-                displayTime,
-                topic: rawTopic,
-                promo,
-                equipments,
-                greeting: ov.greeting || lineConfig.defaultOnlineGreeting,
-                meetFooter: ov.meetFooter || lineConfig.defaultOnlineMeetFooter
+                displayTime: resolved.displayTime,
+                topic: resolved.topic,
+                promo: resolved.promo,
+                equipments: resolved.equipments,
+                greeting: resolved.greeting,
+                meetFooter: resolved.meetFooter,
+                extraNote: resolved.combinedExtraNote
               });
 
           forwardGroups.push({
@@ -1869,17 +2032,42 @@ export default function App() {
             shortName: '線上課',
             title: defaultTitle,
             events: [ev],
-            sessions: [{ event: ev, displayTime, equipments, topic: rawTopic, subLabel: '' }],
+            sourceBadge: resolved.sourceLabel,
+            hasTeacherOverride: resolved.hasWeeklyRule || resolved.hasTeacherDef,
+            lastOnlineEv,
+            sessions: [{
+              event: ev,
+              displayTime: resolved.displayTime,
+              equipments: resolved.equipments,
+              topic: resolved.topic,
+              promo: resolved.promo,
+              subLabel: ''
+            }],
             defaultText,
+            hasCustomText: notifyCustomTexts[stateKey] !== undefined,
             finalText: notifyCustomTexts[stateKey] !== undefined ? notifyCustomTexts[stateKey] : defaultText,
             isSkipped: Boolean(notifySkipGroups[stateKey])
           });
         } else {
           const gk = mc ? `course_${mc.id}` : `raw_${normalizeCourseKey(ev.reason)}`;
+          const projOv = (mc && lineConfig.projectOverrides?.[mc.id]) || {};
+          const teacherOv = (mc && lineConfig.projectTeacherOverrides?.[`${mc.id}__${teacherId}`]) || {};
+          const defaultTeacherEquips = (Array.isArray(teacherOv.equipments) && teacherOv.equipments.length > 0)
+            ? teacherOv.equipments
+            : (Array.isArray(projOv.equipments) && projOv.equipments.length > 0)
+              ? projOv.equipments
+              : [];
+
+          const displayTime = String(ev.displayTime || '').trim() || scheduleTime;
+          const evEquips = Array.isArray(ev.equipments) ? ev.equipments.filter(Boolean) : [];
+          const resolvedEquips = evEquips.length > 0 ? evEquips : defaultTeacherEquips;
+
           if (!physicalGroupMap[gk]) {
             physicalGroupMap[gk] = {
               groupKey: gk,
               matchedCourse: mc,
+              projOv,
+              teacherOv,
               baseName: mc?.name || String(ev.reason || '實體課程').replace(/[-–—][A-Za-z0-9]+$/, '').trim(),
               sessions: [],
               events: []
@@ -1888,36 +2076,53 @@ export default function App() {
           const bc = physicalGroupMap[gk].baseName;
           const rr = String(ev.reason || '').trim();
           const subLabel = rr.startsWith(`${bc}-`) ? rr.slice(bc.length + 1) : (rr !== bc && rr.startsWith(bc) ? rr.slice(bc.length).trim() : '');
-          physicalGroupMap[gk].sessions.push({ event: ev, displayTime, equipments, topic: ev.courseTopic || '', subLabel });
+          physicalGroupMap[gk].sessions.push({
+            event: ev,
+            displayTime,
+            equipments: resolvedEquips,
+            topic: ev.courseTopic || '',
+            promo: '',
+            subLabel
+          });
           physicalGroupMap[gk].events.push(ev);
         }
       });
 
       Object.values(physicalGroupMap).forEach(pg => {
-        const ov = (pg.matchedCourse && lineConfig.projectOverrides?.[pg.matchedCourse.id]) || {};
+        const ov = pg.projOv || {};
+        const tOv = pg.teacherOv || {};
+        const hasTeacherCustom = hasAnyOverrideValue(tOv);
         const bubbleKey = `phys_${pg.groupKey}`;
         const stateKey = `${notifyDate}_${teacherId}_${bubbleKey}`;
         const isHolidayCancel = notifyHolidayModeGroups[stateKey] !== undefined
           ? Boolean(notifyHolidayModeGroups[stateKey])
           : (pg.events.length > 0 && pg.events.every(ev => Boolean(ev.isCancelled)));
-        const computedTitle = String(ov.title || '').trim() || `週${dowLabel}${pg.baseName}課程提醒`;
+
+        const resolvedTitle = String(tOv.title || '').trim() || String(ov.title || '').trim() || `週${dowLabel}${pg.baseName}課程提醒`;
+        const resolvedGreeting = String(tOv.greeting || '').trim() || String(ov.greeting || '').trim() || lineConfig.defaultPhysicalGreeting;
+        const resolvedCarry = String(tOv.carryItems || '').trim()
+          ? tOv.carryItems
+          : (String(ov.carryItems || '').trim() ? ov.carryItems : lineConfig.defaultPhysicalCarry);
+        const resolvedDress = String(tOv.dressNote || '').trim() || String(ov.dressNote || '').trim() || lineConfig.defaultPhysicalDress;
+        const resolvedClosing = String(tOv.closing || '').trim() || String(ov.closing || '').trim() || lineConfig.defaultPhysicalClosing;
+
         const defaultText = isHolidayCancel
           ? buildHolidayCancelBubbleText({
               dateStr: notifyDate,
-              title: computedTitle,
-              greeting: ov.greeting || lineConfig.defaultHolidayGreeting,
+              title: resolvedTitle,
+              greeting: lineConfig.defaultHolidayGreeting,
               reason: pg.events.find(ev => ev.cancelReason)?.cancelReason || notifyHolidayName || '公休停課',
               extraNote: notifyExtraNotes[stateKey] || '',
-              closing: ov.closing || lineConfig.defaultHolidayClosing
+              closing: lineConfig.defaultHolidayClosing
             })
           : buildPhysicalProjectBubbleText({
               dateStr: notifyDate,
-              title: computedTitle,
-              greeting: ov.greeting || lineConfig.defaultPhysicalGreeting,
+              title: resolvedTitle,
+              greeting: resolvedGreeting,
               sessions: pg.sessions,
-              carryItems: ov.carryItems !== undefined ? ov.carryItems : lineConfig.defaultPhysicalCarry,
-              dressNote: ov.dressNote !== undefined ? ov.dressNote : lineConfig.defaultPhysicalDress,
-              closing: ov.closing !== undefined ? ov.closing : lineConfig.defaultPhysicalClosing,
+              carryItems: resolvedCarry,
+              dressNote: resolvedDress,
+              closing: resolvedClosing,
               extraNote: notifyExtraNotes[stateKey] || ''
             });
 
@@ -1929,10 +2134,14 @@ export default function App() {
           holidayName: notifyHolidayName || '',
           courseId: pg.matchedCourse?.id || '',
           shortName: pg.baseName,
-          title: computedTitle,
+          title: resolvedTitle,
           events: pg.events,
+          sourceBadge: hasTeacherCustom ? `👤 ${teacherName}專屬設定` : '',
+          hasTeacherOverride: hasTeacherCustom,
+          lastOnlineEv: null,
           sessions: pg.sessions,
           defaultText,
+          hasCustomText: notifyCustomTexts[stateKey] !== undefined,
           finalText: notifyCustomTexts[stateKey] !== undefined ? notifyCustomTexts[stateKey] : defaultText,
           isSkipped: Boolean(notifySkipGroups[stateKey])
         });
@@ -1955,6 +2164,7 @@ export default function App() {
         activeGroups,
         overviewStateKey,
         defaultOverviewText,
+        hasCustomOverview: notifyCustomTexts[overviewStateKey] !== undefined,
         overviewText,
         requestChunks,
         estimatedQuota: requestChunks.length,
@@ -1973,9 +2183,43 @@ export default function App() {
       .reduce((s, l) => s + (Number(l.quotaUsed) || 0), 0);
   }, [lineNotifyLogs, notifyDate]);
 
-  const saveLineConfig = async (nextConfig) => {
+  const saveLineConfig = async (nextConfig, options = {}) => {
+    const { immediate = true } = options;
     setLineConfig(nextConfig);
-    await setDoc(doc(db, 'settings', 'line_notify_config'), nextConfig);
+    latestLineConfigRef.current = nextConfig;
+    isLineConfigDirtyRef.current = true;
+    if (lineSaveTimerRef.current) {
+      clearTimeout(lineSaveTimerRef.current);
+      lineSaveTimerRef.current = null;
+    }
+    if (immediate) {
+      isLineConfigDirtyRef.current = false;
+      await setDoc(doc(db, 'settings', 'line_notify_config'), nextConfig);
+    } else {
+      lineSaveTimerRef.current = setTimeout(() => {
+        lineSaveTimerRef.current = null;
+        isLineConfigDirtyRef.current = false;
+        setDoc(doc(db, 'settings', 'line_notify_config'), latestLineConfigRef.current).catch(err => console.error('Save line config error:', err));
+      }, 450);
+    }
+  };
+
+  const handleApplyLastOnlineSession = async (ev, lastOnlineEv) => {
+    if (!ev || !lastOnlineEv) return;
+    await setDoc(doc(db, 'events', ev.id), {
+      ...ev,
+      courseTopic: String(lastOnlineEv.courseTopic || '').trim(),
+      coursePromo: String(lastOnlineEv.coursePromo || '').trim(),
+      equipments: Array.isArray(lastOnlineEv.equipments) ? [...lastOnlineEv.equipments] : [],
+      updatedAt: Date.now()
+    });
+    setNotifyCustomTexts(prev => {
+      const next = { ...prev };
+      const prefix = `${ev.date}_`;
+      Object.keys(next).forEach(k => { if (k.startsWith(prefix)) delete next[k]; });
+      return next;
+    });
+    showAlert(`已套用上次線上課（${lastOnlineEv.date}）的主題與器材！`);
   };
 
   const invokeGasPush = async (payload) => {
@@ -4576,6 +4820,7 @@ export default function App() {
     );
   };
 
+  // --- 視圖 5.5：課程提醒通知（含獨立「🎯 線上課專屬區」＋「實體專案依老師客製器材與提醒」） ---
   const renderNotifyView = () => {
     const boundCount = teachers.filter(t => String(t.lineUserId || '').trim()).length;
     const totalTeachersCount = notifyTeacherBundles.length;
@@ -4586,12 +4831,170 @@ export default function App() {
     const isGasDevUrl = gasUrlTrimmed.includes('/dev');
     const isGasUrlValid = Boolean(gasUrlTrimmed && !isGasDevUrl && /\/exec(\?.*)?$/i.test(gasUrlTrimmed));
     const shiftNotifyDate = (dir) => { const d = parseLocalDate(notifyDate); d.setDate(d.getDate() + dir); setNotifyDate(formatDateLocal(d)); };
-    const activeProjectList = courses.filter(c => !c.archived);
-    const selectedProj = activeProjectList.find(c => String(c.id) === String(notifySelectedProjectId)) || activeProjectList[0] || null;
+
+    // 實體專案清單（與線上課專屬區清楚分離）
+    const physicalProjectList = courses.filter(c => !c.archived && c.projectTag !== '線上課' && !String(c.name || '').includes('線上'));
+    const onlineProjectCount = courses.filter(c => !c.archived && (c.projectTag === '線上課' || String(c.name || '').includes('線上'))).length;
+    const selectedProj = physicalProjectList.find(c => String(c.id) === String(notifySelectedProjectId)) || physicalProjectList[0] || null;
     const selectedProjOv = selectedProj ? (lineConfig.projectOverrides?.[selectedProj.id] || {}) : {};
-    const isSelectedProjOnline = selectedProj ? (selectedProj.projectTag === '線上課' || String(selectedProj.name || '').includes('線上')) : false;
-    const updateProjectOverride = (courseId, patch) =>
-      saveLineConfig({ ...lineConfig, projectOverrides: { ...(lineConfig.projectOverrides || {}), [courseId]: { ...(lineConfig.projectOverrides?.[courseId] || {}), ...patch } } });
+
+    // 自動彙整該實體專案底下的所有授課老師（開課時段 + 課表已排 + 已客製老師）
+    const projTeacherIdsSet = new Set();
+    if (selectedProj) {
+      (Array.isArray(selectedProj.timeSlots) ? selectedProj.timeSlots : []).forEach(s => { if (s?.teacherId) projTeacherIdsSet.add(String(s.teacherId)); });
+      events.forEach(ev => { if (isEventLinkedToCourse(ev, selectedProj) && ev?.teacherId) projTeacherIdsSet.add(String(ev.teacherId)); });
+      Object.keys(lineConfig.projectTeacherOverrides || {}).forEach(k => {
+        const prefix = `${selectedProj.id}__`;
+        if (k.startsWith(prefix)) projTeacherIdsSet.add(k.slice(prefix.length));
+      });
+    }
+    const projAssignedTeachers = teachers.filter(t => projTeacherIdsSet.has(String(t.id)));
+    const projUnassignedTeachers = teachers.filter(t => !projTeacherIdsSet.has(String(t.id)));
+    const isEditingProjTeacher = Boolean(
+      selectedProj && notifyProjectTeacherId && notifyProjectTeacherId !== '__shared__' &&
+      teachers.some(t => String(t.id) === String(notifyProjectTeacherId))
+    );
+    const activeProjTeacherObj = isEditingProjTeacher ? teachers.find(t => String(t.id) === String(notifyProjectTeacherId)) : null;
+    const projTeacherKey = selectedProj && activeProjTeacherObj ? `${selectedProj.id}__${activeProjTeacherObj.id}` : '';
+    const activeProjOvTarget = isEditingProjTeacher
+      ? (lineConfig.projectTeacherOverrides?.[projTeacherKey] || {})
+      : selectedProjOv;
+
+    const updateProjectOverride = (courseId, patch, options = { immediate: true }) =>
+      saveLineConfig({
+        ...lineConfig,
+        projectOverrides: {
+          ...(lineConfig.projectOverrides || {}),
+          [courseId]: { ...(lineConfig.projectOverrides?.[courseId] || {}), ...patch }
+        }
+      }, options);
+
+    const updateActiveProjTarget = (patch, options = { immediate: true }) => {
+      if (!selectedProj) return;
+      if (isEditingProjTeacher && projTeacherKey) {
+        saveLineConfig({
+          ...lineConfig,
+          projectTeacherOverrides: {
+            ...(lineConfig.projectTeacherOverrides || {}),
+            [projTeacherKey]: { ...(lineConfig.projectTeacherOverrides?.[projTeacherKey] || {}), ...patch }
+          }
+        }, options);
+      } else {
+        updateProjectOverride(selectedProj.id, patch, options);
+      }
+    };
+
+    const clearProjTeacherOverride = () => {
+      if (!projTeacherKey) return;
+      const nextMap = { ...(lineConfig.projectTeacherOverrides || {}) };
+      delete nextMap[projTeacherKey];
+      saveLineConfig({ ...lineConfig, projectTeacherOverrides: nextMap }, { immediate: true });
+      showAlert(`已清除「${activeProjTeacherObj?.name || ''}」在「${selectedProj?.name || ''}」的專屬設定，將恢復沿用專案共用預設。`);
+    };
+
+    // 線上課專屬區變數
+    const selectedOnlineTeacher = teachers.find(t => String(t.id) === String(notifyOnlineTeacherId)) || teachers[0] || null;
+    const selectedOnlineTeacherId = selectedOnlineTeacher ? String(selectedOnlineTeacher.id) : '';
+    const isOnlineWeekdayDefault = notifyOnlineWeekday === 'default';
+    const onlineRuleKey = !isOnlineWeekdayDefault && selectedOnlineTeacherId ? `${notifyOnlineWeekday}_${selectedOnlineTeacherId}` : '';
+    const currentOnlineRule = isOnlineWeekdayDefault
+      ? (lineConfig.onlineTeacherDefaults?.[selectedOnlineTeacherId] || {})
+      : (lineConfig.onlineWeeklyRules?.[onlineRuleKey] || {});
+    const fallbackOnlineTeacherDef = isOnlineWeekdayDefault ? {} : (lineConfig.onlineTeacherDefaults?.[selectedOnlineTeacherId] || {});
+
+    const updateOnlineRule = (patch, options = { immediate: true }) => {
+      if (!selectedOnlineTeacherId) return;
+      if (isOnlineWeekdayDefault) {
+        saveLineConfig({
+          ...lineConfig,
+          onlineTeacherDefaults: {
+            ...(lineConfig.onlineTeacherDefaults || {}),
+            [selectedOnlineTeacherId]: { ...(lineConfig.onlineTeacherDefaults?.[selectedOnlineTeacherId] || {}), ...patch }
+          }
+        }, options);
+      } else {
+        saveLineConfig({
+          ...lineConfig,
+          onlineWeeklyRules: {
+            ...(lineConfig.onlineWeeklyRules || {}),
+            [onlineRuleKey]: { ...(lineConfig.onlineWeeklyRules?.[onlineRuleKey] || {}), ...patch }
+          }
+        }, options);
+      }
+    };
+
+    const clearCurrentOnlineRule = () => {
+      if (!selectedOnlineTeacherId) return;
+      if (isOnlineWeekdayDefault) {
+        const nextDefs = { ...(lineConfig.onlineTeacherDefaults || {}) };
+        delete nextDefs[selectedOnlineTeacherId];
+        saveLineConfig({ ...lineConfig, onlineTeacherDefaults: nextDefs }, { immediate: true });
+        showAlert(`已清除「${selectedOnlineTeacher?.name || ''}」的線上課通用模板。`);
+      } else {
+        const nextWeekly = { ...(lineConfig.onlineWeeklyRules || {}) };
+        delete nextWeekly[onlineRuleKey];
+        saveLineConfig({ ...lineConfig, onlineWeeklyRules: nextWeekly }, { immediate: true });
+        showAlert(`已清除「${selectedOnlineTeacher?.name || ''}｜週${DAY_LABELS[notifyOnlineWeekday]}」專屬規則。`);
+      }
+    };
+
+    const copyCurrentOnlineRuleToWeekdays = (targetDows) => {
+      if (!selectedOnlineTeacherId || !targetDows.length) return;
+      const snapshot = {
+        topic: String(currentOnlineRule.topic || '').trim(),
+        promo: String(currentOnlineRule.promo || '').trim(),
+        displayTime: String(currentOnlineRule.displayTime || '').trim(),
+        equipments: Array.isArray(currentOnlineRule.equipments) ? [...currentOnlineRule.equipments] : [],
+        greeting: String(currentOnlineRule.greeting || '').trim(),
+        extraNote: String(currentOnlineRule.extraNote || '').trim(),
+        meetFooter: String(currentOnlineRule.meetFooter || '').trim()
+      };
+      const nextWeekly = { ...(lineConfig.onlineWeeklyRules || {}) };
+      targetDows.forEach(dow => { nextWeekly[`${dow}_${selectedOnlineTeacherId}`] = { ...snapshot }; });
+      saveLineConfig({ ...lineConfig, onlineWeeklyRules: nextWeekly }, { immediate: true });
+      showAlert(`已將目前線上課模板複製套用至 ${selectedOnlineTeacher?.name || ''} 的【${targetDows.map(d => `週${DAY_LABELS[d]}`).join('、')}】！`);
+    };
+
+    const onlineRuleCount = Object.values(lineConfig.onlineWeeklyRules || {}).filter(hasAnyOverrideValue).length
+      + Object.values(lineConfig.onlineTeacherDefaults || {}).filter(hasAnyOverrideValue).length;
+
+    // 預覽篩選後的老師通知清單
+    const filteredNotifyBundles = notifyTeacherBundles
+      .map(b => ({
+        ...b,
+        visibleGroups: b.forwardGroups.filter(g => notifyPreviewFilter === 'all' || (notifyPreviewFilter === 'online' ? g.isOnline : !g.isOnline))
+      }))
+      .filter(b => notifyPreviewFilter === 'all' || b.visibleGroups.length > 0);
+
+    const onlineTodayCount = notifyTeacherBundles.reduce((s, b) => s + b.forwardGroups.filter(g => g.isOnline).length, 0);
+    const physicalTodayCount = notifyTeacherBundles.reduce((s, b) => s + b.forwardGroups.filter(g => !g.isOnline).length, 0);
+
+    // 線上課專屬區即時預覽文字
+    const previewDow = isOnlineWeekdayDefault ? parseLocalDate(notifyDate).getDay() : Number(notifyOnlineWeekday);
+    const onlineLivePreviewDate = getNextDateForWeekday(previewDow, notifyDate);
+    const onlineLivePreviewResolved = selectedOnlineTeacher ? resolveOnlineNotificationFields({
+      ev: { reason: '線上運動課' },
+      lineConfig,
+      teacherId: selectedOnlineTeacherId,
+      teacherName: selectedOnlineTeacher.name,
+      dow: isOnlineWeekdayDefault ? 99 : Number(notifyOnlineWeekday),
+      scheduleTime: '19:30–20:20',
+      matchedCourse: null,
+      extraNoteInput: ''
+    }) : null;
+    const onlineLivePreviewText = selectedOnlineTeacher && onlineLivePreviewResolved
+      ? buildOnlineClassBubbleText({
+          dateStr: onlineLivePreviewDate,
+          teacherName: selectedOnlineTeacher.name,
+          displayTime: onlineLivePreviewResolved.displayTime,
+          topic: onlineLivePreviewResolved.topic,
+          promo: onlineLivePreviewResolved.promo,
+          equipments: onlineLivePreviewResolved.equipments,
+          greeting: onlineLivePreviewResolved.greeting,
+          meetFooter: onlineLivePreviewResolved.meetFooter,
+          extraNote: onlineLivePreviewResolved.combinedExtraNote
+        })
+      : '';
 
     return (
       <div className="w-full max-w-7xl mx-auto space-y-5">
@@ -4599,16 +5002,17 @@ export default function App() {
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
             <div>
               <h2 className="text-xl font-black text-slate-900 flex items-center gap-2"><Send size={20} className="text-indigo-600" /> 課程提醒通知（老師私訊轉傳版）</h2>
-              <p className="text-xs text-slate-500 mt-0.5">實體課同專案自動合併、線上課每堂獨立泡泡；私訊老師本人後由老師長按轉傳，省下 90% 額度且零誤發！</p>
+              <p className="text-xs text-slate-500 mt-0.5">支援獨立「線上課每週主題專屬區」與「同專案依老師個別器材設定」；私訊老師本人後由老師長按轉傳！</p>
             </div>
             <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
               {[
                 { key: 'preview', label: '📋 明日預告與發送' },
-                { key: 'templates', label: '✨ 模板 / 器材 / 宣傳句' },
+                { key: 'online', label: `🎯 線上課專屬區${onlineRuleCount > 0 ? ` (${onlineRuleCount})` : ''}` },
+                { key: 'templates', label: '🏫 實體專案 / 器材庫' },
                 { key: 'bindings', label: `🔗 綁定與部署 (${boundCount}/${teachers.length})` },
                 { key: 'logs', label: '📜 發送紀錄' }
               ].map(tab => (
-                <button key={tab.key} type="button" onClick={() => setNotifySubTab(tab.key)} className={`px-3 py-1.5 rounded-lg font-bold ${notifySubTab === tab.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}`}>
+                <button key={tab.key} type="button" onClick={() => setNotifySubTab(tab.key)} className={`px-3 py-1.5 rounded-lg font-bold transition-all ${notifySubTab === tab.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
                   {tab.label}
                 </button>
               ))}
@@ -4640,6 +5044,7 @@ export default function App() {
           </div>
         </div>
 
+        {/* === 子分頁 1：明日預告與發送 === */}
         {notifySubTab === 'preview' && (
           <div className="space-y-4">
             {!isGasUrlValid && (
@@ -4666,7 +5071,20 @@ export default function App() {
                 <button type="button" onClick={() => setNotifyDate(getTomorrowDateStr())} className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 rounded-xl font-bold">明天</button>
                 <button type="button" onClick={() => setNotifyDate(formatDateLocal(new Date()))} className="px-2.5 py-1.5 bg-slate-100 text-slate-700 rounded-xl font-bold">今天</button>
                 <button type="button" onClick={() => shiftNotifyDate(1)} className="p-1.5 border border-slate-200 rounded-xl"><ChevronRight size={15} /></button>
+
+                <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 ml-1">
+                  {[
+                    { key: 'all', label: `全部 (${onlineTodayCount + physicalTodayCount})` },
+                    { key: 'online', label: `🎯 線上課 (${onlineTodayCount})` },
+                    { key: 'physical', label: `🏫 實體課 (${physicalTodayCount})` }
+                  ].map(f => (
+                    <button key={f.key} type="button" onClick={() => setNotifyPreviewFilter(f.key)} className={`px-2.5 py-1 rounded-lg font-bold ${notifyPreviewFilter === f.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}`}>
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">{totalTeachersCount} 位老師 · {totalForwardBubbles} 轉傳泡 · 預估 {totalEstimatedQuota} 則</span>
                 {notifyTeacherBundles.length > 0 && (
@@ -4742,11 +5160,13 @@ export default function App() {
               </div>
             )}
 
-            {!notifyTeacherBundles.length ? (
+            {!filteredNotifyBundles.length ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-dashed border-slate-200 text-sm text-slate-400">
-                {notifyDate} 目前沒有已核准的課程排程（若要測試推播，可先到「綁定與部署」對已綁定的老師點「測試發送」！）
+                {notifyPreviewFilter !== 'all'
+                  ? `${notifyDate} 沒有符合「${notifyPreviewFilter === 'online' ? '線上課' : '實體課'}」的課程排程`
+                  : `${notifyDate} 目前沒有已核准的課程排程（若要測試推播，可先到「綁定與部署」對已綁定的老師點「測試發送」！）`}
               </div>
-            ) : notifyTeacherBundles.map(bundle => {
+            ) : filteredNotifyBundles.map(bundle => {
               const st = bundle.savedDraft?.status || 'none';
               return (
                 <div key={bundle.teacherId} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -4777,44 +5197,110 @@ export default function App() {
                     </div>
                   </div>
                   <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                    <div className="p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200 space-y-2 flex flex-col">
-                      <div className="flex justify-between items-center">
-                        <span className="font-black text-amber-900"><span className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] mr-1.5">泡泡 1</span>老師總覽（免轉傳）</span>
-                        <button type="button" onClick={() => handleSafeCopyWithPreview(bundle.overviewText, '已複製泡泡 1')} className="px-2 py-1 bg-white border border-amber-200 rounded-lg font-bold text-amber-800">複製</button>
+                    {notifyPreviewFilter === 'all' && (
+                      <div className="p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200 space-y-2 flex flex-col">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="font-black text-amber-900"><span className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] mr-1.5">泡泡 1</span>老師總覽（免轉傳）</span>
+                          <div className="flex items-center gap-1.5">
+                            {bundle.hasCustomOverview && (
+                              <button type="button" onClick={() => setNotifyCustomTexts(p => { const n = { ...p }; delete n[bundle.overviewStateKey]; return n; })} className="px-2 py-1 bg-white border border-amber-200 rounded-lg font-bold text-slate-500 text-[10px]">
+                                ↺ 重設
+                              </button>
+                            )}
+                            <button type="button" onClick={() => handleSafeCopyWithPreview(bundle.overviewText, '已複製泡泡 1')} className="px-2 py-1 bg-white border border-amber-200 rounded-lg font-bold text-amber-800">複製</button>
+                          </div>
+                        </div>
+                        <textarea rows={7} value={bundle.overviewText} onChange={e => setNotifyCustomTexts(p => ({ ...p, [bundle.overviewStateKey]: e.target.value }))} className="w-full p-2.5 rounded-xl border border-amber-200/80 bg-white text-[12px] leading-relaxed flex-1" />
                       </div>
-                      <textarea rows={7} value={bundle.overviewText} onChange={e => setNotifyCustomTexts(p => ({ ...p, [bundle.overviewStateKey]: e.target.value }))} className="w-full p-2.5 rounded-xl border border-amber-200/80 bg-white text-[12px] leading-relaxed flex-1" />
-                    </div>
-                    {bundle.forwardGroups.map((g, gIdx) => (
+                    )}
+                    {bundle.visibleGroups.map((g, gIdx) => (
                       <div key={g.bubbleKey} className={`p-3.5 rounded-2xl border space-y-2.5 flex flex-col ${g.isSkipped ? 'bg-slate-100 opacity-60 border-slate-300' : g.isHolidayCancel ? 'bg-rose-50/70 border-rose-300' : g.isOnline ? 'bg-indigo-50/60 border-indigo-200' : 'bg-emerald-50/40 border-emerald-200'}`}>
                         <div className="flex flex-wrap justify-between items-center gap-2">
-                          <span className="font-black text-slate-900">
-                            <span className={`px-2 py-0.5 rounded text-white text-[10px] mr-1.5 ${g.isHolidayCancel ? 'bg-rose-600' : g.isOnline ? 'bg-indigo-600' : 'bg-emerald-600'}`}>泡泡 {gIdx + 2}</span>
-                            {g.isOnline ? '線上課（獨立）' : `實體合併｜${g.shortName}`}
-                            {g.isHolidayCancel && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">已同步課表停課</span>}
+                          <span className="font-black text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <span className={`px-2 py-0.5 rounded text-white text-[10px] ${g.isHolidayCancel ? 'bg-rose-600' : g.isOnline ? 'bg-indigo-600' : 'bg-emerald-600'}`}>泡泡 {gIdx + 2}</span>
+                            <span>{g.isOnline ? '線上課（獨立）' : `實體合併｜${g.shortName}`}</span>
+                            {g.sourceBadge && (
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-700 text-[10px] font-bold">{g.sourceBadge}</span>
+                            )}
+                            {g.isHolidayCancel && <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">已同步課表停課</span>}
                           </span>
-                          <div className="flex items-center gap-2 text-[10px] font-bold">
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
                             <label className="flex items-center gap-1 text-rose-700 cursor-pointer"><input type="checkbox" checked={g.isHolidayCancel} onChange={e => handleToggleNotifyCancelGroup(g, e.target.checked)} className="accent-rose-600" />停課版</label>
                             <label className="flex items-center gap-1 text-slate-600 cursor-pointer"><input type="checkbox" checked={g.isSkipped} onChange={e => setNotifySkipGroups(p => ({ ...p, [g.stateKey]: e.target.checked }))} />略過</label>
+                            {g.hasCustomText && (
+                              <button type="button" onClick={() => setNotifyCustomTexts(p => { const n = { ...p }; delete n[g.stateKey]; return n; })} className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-slate-500">↺ 套回模板</button>
+                            )}
                             <button type="button" onClick={() => handleSafeCopyWithPreview(g.finalText, `已複製「${g.title}」`)} className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-slate-700">複製轉傳</button>
                           </div>
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
+
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {g.sessions.map(s => (
                             <button
                               key={s.event.id}
                               type="button"
                               onClick={() => setNotifyEventEditModal({
-                                isOpen: true, event: s.event, displayTime: String(s.event.displayTime || s.displayTime || ''),
+                                isOpen: true,
+                                event: s.event,
+                                isOnline: Boolean(g.isOnline),
+                                courseId: String(g.courseId || ''),
+                                courseName: String(g.shortName || ''),
+                                teacherId: String(bundle.teacherId),
+                                teacherName: bundle.teacherName,
+                                displayTime: String(s.event.displayTime || s.displayTime || ''),
                                 courseTopic: String(s.event.courseTopic || s.topic || ''),
-                                equipments: Array.isArray(s.event.equipments) ? [...s.event.equipments] : [],
-                                extraEquip: '', note: String(s.event.note || '')
+                                coursePromo: String(s.event.coursePromo || ''),
+                                equipments: Array.isArray(s.event.equipments) && s.event.equipments.length > 0 ? [...s.event.equipments] : [...(s.equipments || [])],
+                                extraEquip: '',
+                                note: String(s.event.note || ''),
+                                saveAsDefault: false
                               })}
                               className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 text-[11px] font-bold text-slate-700 flex items-center gap-1"
                             >
-                              <Clock size={11} className="text-indigo-600" /> {s.displayTime}{s.subLabel ? ` [${s.subLabel}]` : ''}{s.equipments.length ? ` · ${s.equipments.join('/')}` : ' · +器材'}
+                              <Clock size={11} className="text-indigo-600" />
+                              {s.displayTime}
+                              {s.subLabel ? ` [${s.subLabel}]` : ''}
+                              {g.isOnline && s.topic ? ` · ${s.topic}` : ''}
+                              {s.equipments.length ? ` · ${s.equipments.join('/')}` : ' · +器材'}
                             </button>
                           ))}
+                          {g.isOnline && g.lastOnlineEv && (
+                            <button
+                              type="button"
+                              onClick={() => handleApplyLastOnlineSession(g.events[0], g.lastOnlineEv)}
+                              className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 text-[10px] font-bold"
+                            >
+                              ↺ 套用上次 ({String(g.lastOnlineEv.date || '').slice(5).replace('-', '/')}{g.lastOnlineEv.courseTopic ? `·${g.lastOnlineEv.courseTopic}` : ''})
+                            </button>
+                          )}
+                          {g.isOnline && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifyOnlineTeacherId(String(bundle.teacherId));
+                                setNotifyOnlineWeekday(parseLocalDate(notifyDate).getDay() === 0 ? 'default' : parseLocalDate(notifyDate).getDay());
+                                setNotifySubTab('online');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 text-[10px] font-bold"
+                            >
+                              調整每週模板
+                            </button>
+                          )}
+                          {!g.isOnline && g.courseId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifySelectedProjectId(String(g.courseId));
+                                setNotifyProjectTeacherId(String(bundle.teacherId));
+                                setNotifySubTab('templates');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold"
+                            >
+                              設定 {bundle.teacherName} 預設器材
+                            </button>
+                          )}
                         </div>
+
                         <input value={notifyExtraNotes[g.stateKey] || ''} onChange={e => setNotifyExtraNotes(p => ({ ...p, [g.stateKey]: e.target.value }))} placeholder="選填：補充單次叮嚀或下次上課日期..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px]" />
                         <textarea rows={g.isOnline ? 9 : 10} value={g.finalText} onChange={e => setNotifyCustomTexts(p => ({ ...p, [g.stateKey]: e.target.value }))} className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-[12px] leading-relaxed flex-1" />
                       </div>
@@ -4826,54 +5312,666 @@ export default function App() {
           </div>
         )}
 
-        {notifySubTab === 'templates' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <h3 className="text-base font-black text-slate-900">各專案專屬問候語與叮嚀設定</h3>
-              <div className="flex flex-wrap gap-2">
-                {!activeProjectList.length ? <p className="text-slate-400">尚未建立開課專案。</p> : activeProjectList.map(c => (
-                  <button key={c.id} type="button" onClick={() => setNotifySelectedProjectId(c.id)} className={`px-3 py-1.5 rounded-xl font-bold border ${selectedProj?.id === c.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
-                    {c.name}
-                  </button>
-                ))}
+        {/* === 子分頁 2：🎯 線上課專屬通知區（完全獨立於開課專案清單！） === */}
+        {notifySubTab === 'online' && (
+          <div className="space-y-5 text-xs">
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3">
+              <div className="space-y-0.5">
+                <div className="text-sm font-black text-indigo-950 flex items-center gap-2"><Video size={17} className="text-indigo-700" /> 線上課專屬通知設定區（獨立於開課專案模組）</div>
+                <p className="text-[11px] text-slate-600">
+                  不用把線上課放進「開課專案清單」，直接在這裡幫每位老師設定<strong>每週固定主題、專屬宣傳句、對外時間與準備器材</strong>；明日預告會自動依「單堂設定 → 老師×星期幾 → 老師通用 → 全站預設」帶入！
+                </p>
               </div>
-              {selectedProj && (
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="font-black text-sm text-indigo-800">專案：{selectedProj.name}</div>
-                  {!isSelectedProjOnline && (
-                    <input value={selectedProjOv.title || ''} onChange={e => updateProjectOverride(selectedProj.id, { title: e.target.value })} placeholder={`提醒標題（預設：週X${selectedProj.name}課程提醒）`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-bold" />
-                  )}
-                  <div className="space-y-1.5">
-                    <input value={selectedProjOv.greeting || ''} onChange={e => updateProjectOverride(selectedProj.id, { greeting: e.target.value })} placeholder="專屬問候語（留白套用全站預設）" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
-                    <div className="flex flex-wrap gap-1.5">
-                      {(lineConfig.greetings || []).map((gr, i) => (
-                        <button key={i} type="button" onClick={() => updateProjectOverride(selectedProj.id, { greeting: gr })} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">{gr}</button>
-                      ))}
-                    </div>
+              <button type="button" onClick={() => { setNotifyPreviewFilter('online'); setNotifySubTab('preview'); }} className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shrink-0">
+                前往預覽明日線上課通知 →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* 左側：編輯老師×星期幾規則 */}
+              <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="space-y-2">
+                  <div className="font-black text-slate-800">1. 選擇要設定的線上課老師</div>
+                  <div className="flex flex-wrap gap-2">
+                    {teachers.map(t => {
+                      const tId = String(t.id);
+                      const hasDef = hasAnyOverrideValue(lineConfig.onlineTeacherDefaults?.[tId]);
+                      const wDays = ONLINE_WEEKDAYS.filter(d => hasAnyOverrideValue(lineConfig.onlineWeeklyRules?.[`${d}_${tId}`]));
+                      const active = selectedOnlineTeacherId === tId;
+                      return (
+                        <button
+                          key={tId}
+                          type="button"
+                          onClick={() => setNotifyOnlineTeacherId(tId)}
+                          className={`px-3 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 transition-all ${active ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                        >
+                          <span>{t.name}</span>
+                          {(hasDef || wDays.length > 0) && (
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${active ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                              {wDays.length > 0 ? `週${wDays.map(d => DAY_LABELS[d]).join('/')}` : '已設通用'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                  {!isSelectedProjOnline ? (
-                    <>
-                      <input value={selectedProjOv.carryItems !== undefined ? selectedProjOv.carryItems : ''} onChange={e => updateProjectOverride(selectedProj.id, { carryItems: e.target.value })} placeholder={`貼心攜帶物品（預設：${lineConfig.defaultPhysicalCarry}）`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
+                </div>
+
+                {selectedOnlineTeacher && (
+                  <>
+                    <div className="space-y-2">
+                      <div className="font-black text-slate-800">2. 選擇適用時段（不同星期可有不同主題與器材）</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setNotifyOnlineWeekday('default')}
+                          className={`px-3 py-1.5 rounded-xl font-bold border ${isOnlineWeekdayDefault ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+                        >
+                          通用預設（該老師）
+                          {hasAnyOverrideValue(lineConfig.onlineTeacherDefaults?.[selectedOnlineTeacherId]) && <span className="ml-1 text-[10px]">✓</span>}
+                        </button>
+                        {ONLINE_WEEKDAYS.map(dow => {
+                          const hasRule = hasAnyOverrideValue(lineConfig.onlineWeeklyRules?.[`${dow}_${selectedOnlineTeacherId}`]);
+                          const active = Number(notifyOnlineWeekday) === dow && !isOnlineWeekdayDefault;
+                          return (
+                            <button
+                              key={dow}
+                              type="button"
+                              onClick={() => setNotifyOnlineWeekday(dow)}
+                              className={`px-3 py-1.5 rounded-xl font-bold border ${active ? 'bg-indigo-600 text-white border-indigo-600' : hasRule ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                            >
+                              每週{DAY_LABELS[dow]}{hasRule ? ' ✓' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <div className="font-black text-sm text-indigo-900">
+                          {selectedOnlineTeacher.name}｜{isOnlineWeekdayDefault ? '通用預設模板' : `每週${DAY_LABELS[notifyOnlineWeekday]}專屬模板`}
+                        </div>
+                        {hasAnyOverrideValue(currentOnlineRule) && (
+                          <button type="button" onClick={clearCurrentOnlineRule} className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px]">
+                            清除此設定
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="font-bold text-slate-600 block mb-1">主題名稱（會顯示在老師名字後括號內）</label>
+                          <input
+                            list="online-topic-datalist"
+                            value={currentOnlineRule.topic || ''}
+                            onChange={e => updateOnlineRule({ topic: e.target.value }, { immediate: false })}
+                            placeholder={fallbackOnlineTeacherDef.topic ? `沿用通用：${fallbackOnlineTeacherDef.topic}` : '例如：肌力平衡、肩頸伸展'}
+                            className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-bold"
+                          />
+                          <datalist id="online-topic-datalist">
+                            {Object.keys(lineConfig.topicPromos || {}).map(k => <option key={k} value={k} />)}
+                          </datalist>
+                        </div>
+                        <div>
+                          <label className="font-bold text-slate-600 block mb-1">對外公告時間（選填，留白抓課表時間）</label>
+                          <input
+                            value={currentOnlineRule.displayTime || ''}
+                            onChange={e => updateOnlineRule({ displayTime: e.target.value }, { immediate: false })}
+                            placeholder={fallbackOnlineTeacherDef.displayTime ? `沿用通用：${fallbackOnlineTeacherDef.displayTime}` : '例如：19:30–20:20'}
+                            className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      {Object.keys(lineConfig.topicPromos || {}).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-bold text-slate-500">主題快選：</span>
+                          {Object.keys(lineConfig.topicPromos || {}).map(tn => (
+                            <button
+                              key={tn}
+                              type="button"
+                              onClick={() => updateOnlineRule({ topic: tn }, { immediate: true })}
+                              className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${currentOnlineRule.topic === tn ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'}`}
+                            >
+                              {tn}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="font-bold text-slate-600 block mb-1">專屬宣傳句（留白自動依「主題宣傳句庫」帶入）</label>
+                        <textarea
+                          rows={2}
+                          value={currentOnlineRule.promo || ''}
+                          onChange={e => updateOnlineRule({ promo: e.target.value }, { immediate: false })}
+                          placeholder={lineConfig.topicPromos?.[currentOnlineRule.topic || fallbackOnlineTeacherDef.topic || '肌力平衡'] || '例：幽默風趣的老師帶大家活動筋骨～'}
+                          className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                        />
+                      </div>
+
                       <div className="space-y-1.5">
-                        <input value={selectedProjOv.dressNote !== undefined ? selectedProjOv.dressNote : ''} onChange={e => updateProjectOverride(selectedProj.id, { dressNote: e.target.value })} placeholder={`服裝提醒（預設：${lineConfig.defaultPhysicalDress}）`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
+                        <label className="font-bold text-slate-600 block">每週固定準備器材</label>
                         <div className="flex flex-wrap gap-1.5">
-                          {DEFAULT_LINE_DRESS_PRESETS.map(p => (
-                            <button key={p.label} type="button" onClick={() => updateProjectOverride(selectedProj.id, { dressNote: p.text })} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-indigo-700">套用：{p.label}</button>
+                          {Array.from(new Set([...(lineConfig.equipments || []), ...(currentOnlineRule.equipments || [])])).map(eq => {
+                            const curList = Array.isArray(currentOnlineRule.equipments) ? currentOnlineRule.equipments : [];
+                            const active = curList.includes(eq);
+                            return (
+                              <button
+                                key={eq}
+                                type="button"
+                                onClick={() => {
+                                  const nextEq = eq === '無須器材'
+                                    ? (active ? [] : ['無須器材'])
+                                    : (active ? curList.filter(x => x !== eq && x !== '無須器材') : [...curList.filter(x => x !== '無須器材'), eq]);
+                                  updateOnlineRule({ equipments: nextEq }, { immediate: true });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}`}
+                              >
+                                {active ? '✓ ' : ''}{eq}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={notifyOnlineEquipInput}
+                            onChange={e => setNotifyOnlineEquipInput(e.target.value)}
+                            placeholder="新增自訂器材並套用（例：長條毛巾）..."
+                            className="flex-1 p-2 border border-slate-200 rounded-xl bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tokens = String(notifyOnlineEquipInput || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+                              if (!tokens.length) return;
+                              const curList = (Array.isArray(currentOnlineRule.equipments) ? currentOnlineRule.equipments : []).filter(x => x !== '無須器材');
+                              const nextGlobal = Array.from(new Set([...(lineConfig.equipments || []), ...tokens]));
+                              const nextEq = Array.from(new Set([...curList, ...tokens]));
+                              if (isOnlineWeekdayDefault) {
+                                saveLineConfig({
+                                  ...lineConfig,
+                                  equipments: nextGlobal,
+                                  onlineTeacherDefaults: {
+                                    ...(lineConfig.onlineTeacherDefaults || {}),
+                                    [selectedOnlineTeacherId]: { ...(lineConfig.onlineTeacherDefaults?.[selectedOnlineTeacherId] || {}), equipments: nextEq }
+                                  }
+                                }, { immediate: true });
+                              } else {
+                                saveLineConfig({
+                                  ...lineConfig,
+                                  equipments: nextGlobal,
+                                  onlineWeeklyRules: {
+                                    ...(lineConfig.onlineWeeklyRules || {}),
+                                    [onlineRuleKey]: { ...(lineConfig.onlineWeeklyRules?.[onlineRuleKey] || {}), equipments: nextEq }
+                                  }
+                                }, { immediate: true });
+                              }
+                              setNotifyOnlineEquipInput('');
+                            }}
+                            className="px-3 py-2 bg-slate-900 text-white rounded-xl font-bold shrink-0"
+                          >
+                            + 加入
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="font-bold text-slate-600 block">專屬問候語（留白套用全站線上課預設）</label>
+                        <input
+                          value={currentOnlineRule.greeting || ''}
+                          onChange={e => updateOnlineRule({ greeting: e.target.value }, { immediate: false })}
+                          placeholder={`預設：${lineConfig.defaultOnlineGreeting}`}
+                          className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {(lineConfig.greetings || []).map((gr, i) => (
+                            <button key={i} type="button" onClick={() => updateOnlineRule({ greeting: gr }, { immediate: true })} className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px]">{gr}</button>
                           ))}
                         </div>
                       </div>
-                      <textarea rows={2} value={selectedProjOv.closing !== undefined ? selectedProjOv.closing : ''} onChange={e => updateProjectOverride(selectedProj.id, { closing: e.target.value })} placeholder={`結尾語（預設：${lineConfig.defaultPhysicalClosing}）`} className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
-                    </>
-                  ) : (
-                    <textarea rows={3} value={selectedProjOv.meetFooter !== undefined ? selectedProjOv.meetFooter : ''} onChange={e => updateProjectOverride(selectedProj.id, { meetFooter: e.target.value })} placeholder="Google Meet 結尾提醒" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
-                  )}
+
+                      <div>
+                        <label className="font-bold text-slate-600 block mb-1">每週固定額外叮嚀（選填）</label>
+                        <input
+                          value={currentOnlineRule.extraNote || ''}
+                          onChange={e => updateOnlineRule({ extraNote: e.target.value }, { immediate: false })}
+                          placeholder="例如：請先清出約兩步距離的活動空間，水壺放身邊哦！"
+                          className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="font-bold text-slate-600 block mb-1">Google Meet 結尾提醒（留白套用全站線上課預設）</label>
+                        <textarea
+                          rows={2}
+                          value={currentOnlineRule.meetFooter || ''}
+                          onChange={e => updateOnlineRule({ meetFooter: e.target.value }, { immediate: false })}
+                          placeholder={lineConfig.defaultOnlineMeetFooter}
+                          className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                        />
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-500 mr-1">一鍵複製到：</span>
+                        {ONLINE_WEEKDAYS.filter(d => isOnlineWeekdayDefault || d !== Number(notifyOnlineWeekday)).map(dow => (
+                          <button
+                            key={dow}
+                            type="button"
+                            onClick={() => copyCurrentOnlineRuleToWeekdays([dow])}
+                            className="px-2 py-1 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-lg font-bold text-[11px] text-slate-700"
+                          >
+                            週{DAY_LABELS[dow]}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => copyCurrentOnlineRuleToWeekdays(ONLINE_WEEKDAYS)}
+                          className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg font-bold text-[11px] text-indigo-700 ml-auto"
+                        >
+                          套用至週一～週六
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* 右側：即時泡泡預覽 + 全站線上課共同預設 + 主題宣傳句庫 */}
+              <div className="lg:col-span-5 space-y-4">
+                <div className="bg-white p-5 rounded-2xl border border-indigo-200 space-y-2.5">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-sm font-black text-indigo-900">👁️ 即時線上課通知泡泡預覽</h3>
+                    {selectedOnlineTeacher && (
+                      <span className="text-[10px] font-bold text-slate-500">示範日期：{formatShortDateWithDay(onlineLivePreviewDate)}</span>
+                    )}
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 whitespace-pre-wrap text-[12px] leading-relaxed text-slate-800">
+                    {onlineLivePreviewText || '請先選擇老師'}
+                  </div>
                 </div>
-              )}
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                  <h3 className="text-sm font-black text-slate-900">⚙️ 線上課全站共用預設文案</h3>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">預設問候語</label>
+                    <input
+                      value={lineConfig.defaultOnlineGreeting || ''}
+                      onChange={e => saveLineConfig({ ...lineConfig, defaultOnlineGreeting: e.target.value }, { immediate: false })}
+                      className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">預設 Google Meet 結尾提醒</label>
+                    <textarea
+                      rows={3}
+                      value={lineConfig.defaultOnlineMeetFooter || ''}
+                      onChange={e => saveLineConfig({ ...lineConfig, defaultOnlineMeetFooter: e.target.value }, { immediate: false })}
+                      className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                  <h3 className="text-sm font-black text-slate-900">🌟 線上課主題與宣傳句庫</h3>
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {Object.entries(lineConfig.topicPromos || {}).map(([tn, pt]) => (
+                      <div key={tn} className="p-2 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-1">
+                        <div className="flex justify-between font-black text-indigo-800">
+                          <span>{tn}</span>
+                          <button type="button" onClick={() => { const n = { ...lineConfig.topicPromos }; delete n[tn]; saveLineConfig({ ...lineConfig, topicPromos: n }); }} className="text-slate-400 hover:text-rose-600"><Trash2 size={12} /></button>
+                        </div>
+                        <input value={pt} onChange={e => saveLineConfig({ ...lineConfig, topicPromos: { ...lineConfig.topicPromos, [tn]: e.target.value } }, { immediate: false })} className="w-full p-1.5 rounded border border-indigo-200 bg-white text-[11px]" />
+                      </div>
+                    ))}
+                  </div>
+                  <form onSubmit={e => {
+                    e.preventDefault();
+                    if (!newTopicForm.name.trim() || !newTopicForm.promo.trim()) return;
+                    saveLineConfig({ ...lineConfig, topicPromos: { ...lineConfig.topicPromos, [newTopicForm.name.trim()]: newTopicForm.promo.trim() } });
+                    setNewTopicForm({ name: '', promo: '' });
+                  }} className="space-y-2">
+                    <input value={newTopicForm.name} onChange={e => setNewTopicForm({ ...newTopicForm, name: e.target.value })} placeholder="新增主題名稱（例：核心瑜珈）" className="w-full p-2 border border-slate-200 rounded-xl" />
+                    <div className="flex gap-2">
+                      <input value={newTopicForm.promo} onChange={e => setNewTopicForm({ ...newTopicForm, promo: e.target.value })} placeholder="對應宣傳句..." className="flex-1 p-2 border border-slate-200 rounded-xl" />
+                      <button type="submit" className="px-3.5 py-2 bg-indigo-600 text-white rounded-xl font-bold">+ 新增</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            {/* 全體老師線上課週表規則總覽表 */}
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
+                <h3 className="text-sm font-black text-slate-900">全體老師線上課每週固定主題總覽（點任一格可直接編輯）</h3>
+                <span className="text-[11px] text-slate-400">未個別設定週幾的格子，會自動沿用該老師「通用預設」</span>
+              </div>
+              <div className="w-full overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[700px]">
+                  <thead className="bg-slate-50/50 text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-4 font-bold">老師</th>
+                      <th className="py-2.5 px-3 font-bold">通用預設</th>
+                      {ONLINE_WEEKDAYS.map(d => <th key={d} className="py-2.5 px-2.5 font-bold text-center">週{DAY_LABELS[d]}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {teachers.map(t => {
+                      const tId = String(t.id);
+                      const def = lineConfig.onlineTeacherDefaults?.[tId] || {};
+                      return (
+                        <tr key={tId} className="hover:bg-slate-50/60">
+                          <td className="py-2.5 px-4 font-black text-slate-900 whitespace-nowrap">{t.name}</td>
+                          <td
+                            onClick={() => { setNotifyOnlineTeacherId(tId); setNotifyOnlineWeekday('default'); }}
+                            className="py-2 px-3 cursor-pointer hover:bg-indigo-50/60 rounded"
+                          >
+                            {hasAnyOverrideValue(def) ? (
+                              <div>
+                                <div className="font-bold text-indigo-800">{def.topic || '（沿用主題）'}</div>
+                                <div className="text-[10px] text-slate-500">{Array.isArray(def.equipments) && def.equipments.length ? def.equipments.join('、') : '未設器材'}</div>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">+ 點此設定</span>
+                            )}
+                          </td>
+                          {ONLINE_WEEKDAYS.map(d => {
+                            const r = lineConfig.onlineWeeklyRules?.[`${d}_${tId}`] || {};
+                            const has = hasAnyOverrideValue(r);
+                            return (
+                              <td
+                                key={d}
+                                onClick={() => { setNotifyOnlineTeacherId(tId); setNotifyOnlineWeekday(d); }}
+                                className={`py-2 px-2 text-center cursor-pointer border-l border-slate-100 transition-colors ${has ? 'bg-emerald-50/60 hover:bg-emerald-100/70' : 'hover:bg-indigo-50/40'}`}
+                              >
+                                {has ? (
+                                  <div className="space-y-0.5">
+                                    <div className="font-bold text-emerald-900 truncate max-w-[100px] mx-auto">{r.topic || '沿用'}</div>
+                                    <div className="text-[9px] text-emerald-700 truncate max-w-[100px] mx-auto">{Array.isArray(r.equipments) && r.equipments.length ? r.equipments.join('/') : (r.displayTime || '已自訂')}</div>
+                                  </div>
+                                ) : (
+                                  <span className="text-[10px] text-slate-300">—</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* === 子分頁 3：🏫 實體專案 / 器材庫（支援同專案不同老師個別器材與提醒） === */}
+        {notifySubTab === 'templates' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">實體專案專屬通知（支援不同老師個別器材）</h3>
+                    <p className="text-[11px] text-slate-400">同一個專案若有兩位以上老師，可切換老師分頁分別設定各自需要的器材與貼心攜帶物品！</p>
+                  </div>
+                  <button type="button" onClick={() => setNotifySubTab('online')} className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold shrink-0">
+                    🎯 線上課設定請按此{onlineProjectCount > 0 ? ` (${onlineProjectCount})` : ''}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {!physicalProjectList.length ? (
+                    <p className="text-slate-400">尚未建立實體開課專案。</p>
+                  ) : physicalProjectList.map(c => {
+                    const customTCount = Object.keys(lineConfig.projectTeacherOverrides || {}).filter(k => k.startsWith(`${c.id}__`) && hasAnyOverrideValue(lineConfig.projectTeacherOverrides[k])).length;
+                    const active = selectedProj?.id === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => { setNotifySelectedProjectId(c.id); setNotifyProjectTeacherId('__shared__'); }}
+                        className={`px-3 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                      >
+                        <span>{c.name}</span>
+                        {customTCount > 0 && (
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${active ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                            {customTCount}位客製
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedProj && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3.5">
+                    <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 pb-2.5">
+                      <div className="font-black text-sm text-indigo-900">專案：{selectedProj.name}</div>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {projAssignedTeachers.length >= 2
+                          ? `本專案共有 ${projAssignedTeachers.length} 位老師，可個別設定不同器材！`
+                          : '可選老師分頁個別設定器材'}
+                      </span>
+                    </div>
+
+                    {/* 老師分頁切換列 */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNotifyProjectTeacherId('__shared__')}
+                        className={`px-3 py-1.5 rounded-xl font-bold border ${!isEditingProjTeacher ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+                      >
+                        專案共用預設
+                      </button>
+                      {projAssignedTeachers.map(t => {
+                        const tOv = lineConfig.projectTeacherOverrides?.[`${selectedProj.id}__${t.id}`] || {};
+                        const hasCustom = hasAnyOverrideValue(tOv);
+                        const active = isEditingProjTeacher && String(activeProjTeacherObj?.id) === String(t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setNotifyProjectTeacherId(String(t.id))}
+                            className={`px-3 py-1.5 rounded-xl font-bold border flex items-center gap-1 ${active ? 'bg-emerald-600 text-white border-emerald-600' : hasCustom ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+                          >
+                            <span>👤 {t.name}</span>
+                            {hasCustom && <span className="text-[10px]">✓</span>}
+                          </button>
+                        );
+                      })}
+                      {projUnassignedTeachers.length > 0 && (
+                        <select
+                          value={notifyAddExtraTeacherId}
+                          onChange={e => {
+                            const tid = e.target.value;
+                            if (!tid) return;
+                            setNotifyProjectTeacherId(tid);
+                            setNotifyAddExtraTeacherId('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/50 text-indigo-700 font-bold text-[11px]"
+                        >
+                          <option value="">+ 加入其他／代課老師</option>
+                          {projUnassignedTeachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                        </select>
+                      )}
+                    </div>
+
+                    {isEditingProjTeacher && activeProjTeacherObj && (
+                      <div className="p-2.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap justify-between items-center gap-2 text-[11px] text-emerald-900 font-semibold">
+                        <span>目前正在編輯「<strong>{activeProjTeacherObj.name}</strong>」在此專案的專屬設定；留白欄位會自動沿用「專案共用預設」。</span>
+                        {hasAnyOverrideValue(activeProjOvTarget) && (
+                          <button type="button" onClick={clearProjTeacherOverride} className="px-2 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg font-bold shrink-0">
+                            清除客製恢復共用
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 預設準備器材（自動去重合併顯示於「貼心攜帶」） */}
+                    <div className="space-y-1.5 bg-white p-3 rounded-xl border border-slate-200">
+                      <label className="font-bold text-slate-800 block">
+                        🎒 {isEditingProjTeacher ? `${activeProjTeacherObj?.name} 專屬準備器材` : '專案共用準備器材'}
+                        <span className="ml-1.5 font-normal text-slate-400">（自動併入「貼心攜帶」，不同老師互不干擾）</span>
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from(new Set([...(lineConfig.equipments || []), ...(activeProjOvTarget.equipments || [])])).map(eq => {
+                          const curList = Array.isArray(activeProjOvTarget.equipments) ? activeProjOvTarget.equipments : [];
+                          const active = curList.includes(eq);
+                          return (
+                            <button
+                              key={eq}
+                              type="button"
+                              onClick={() => {
+                                const nextEq = eq === '無須器材'
+                                  ? (active ? [] : ['無須器材'])
+                                  : (active ? curList.filter(x => x !== eq && x !== '無須器材') : [...curList.filter(x => x !== '無須器材'), eq]);
+                                updateActiveProjTarget({ equipments: nextEq }, { immediate: true });
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
+                            >
+                              {active ? '✓ ' : ''}{eq}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex gap-2 pt-1">
+                        <input
+                          value={notifyProjEquipInput}
+                          onChange={e => setNotifyProjEquipInput(e.target.value)}
+                          placeholder="新增自訂器材並勾選..."
+                          className="flex-1 p-2 border border-slate-200 rounded-xl"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tokens = String(notifyProjEquipInput || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+                            if (!tokens.length) return;
+                            const curList = (Array.isArray(activeProjOvTarget.equipments) ? activeProjOvTarget.equipments : []).filter(x => x !== '無須器材');
+                            const nextGlobal = Array.from(new Set([...(lineConfig.equipments || []), ...tokens]));
+                            const nextEq = Array.from(new Set([...curList, ...tokens]));
+                            if (isEditingProjTeacher && projTeacherKey) {
+                              saveLineConfig({
+                                ...lineConfig,
+                                equipments: nextGlobal,
+                                projectTeacherOverrides: {
+                                  ...(lineConfig.projectTeacherOverrides || {}),
+                                  [projTeacherKey]: { ...(lineConfig.projectTeacherOverrides?.[projTeacherKey] || {}), equipments: nextEq }
+                                }
+                              }, { immediate: true });
+                            } else {
+                              saveLineConfig({
+                                ...lineConfig,
+                                equipments: nextGlobal,
+                                projectOverrides: {
+                                  ...(lineConfig.projectOverrides || {}),
+                                  [selectedProj.id]: { ...(lineConfig.projectOverrides?.[selectedProj.id] || {}), equipments: nextEq }
+                                }
+                              }, { immediate: true });
+                            }
+                            setNotifyProjEquipInput('');
+                          }}
+                          className="px-3 py-2 bg-slate-900 text-white rounded-xl font-bold shrink-0"
+                        >
+                          + 加入
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      value={activeProjOvTarget.title || ''}
+                      onChange={e => updateActiveProjTarget({ title: e.target.value }, { immediate: false })}
+                      placeholder={`提醒標題（${isEditingProjTeacher && selectedProjOv.title ? `沿用共用：${selectedProjOv.title}` : `預設：週X${selectedProj.name}課程提醒`}）`}
+                      className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-bold"
+                    />
+                    <div className="space-y-1.5">
+                      <input
+                        value={activeProjOvTarget.greeting || ''}
+                        onChange={e => updateActiveProjTarget({ greeting: e.target.value }, { immediate: false })}
+                        placeholder={`專屬問候語（沿用：${(isEditingProjTeacher && selectedProjOv.greeting) || lineConfig.defaultPhysicalGreeting}）`}
+                        className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {(lineConfig.greetings || []).map((gr, i) => (
+                          <button key={i} type="button" onClick={() => updateActiveProjTarget({ greeting: gr }, { immediate: true })} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">{gr}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">固定隨身攜帶物品（覆蓋共用預設；輸入「無」代表不顯示共用毛巾/水壺）</label>
+                      <input
+                        value={activeProjOvTarget.carryItems !== undefined ? activeProjOvTarget.carryItems : ''}
+                        onChange={e => updateActiveProjTarget({ carryItems: e.target.value }, { immediate: false })}
+                        placeholder={`留白沿用：${(isEditingProjTeacher && selectedProjOv.carryItems) || lineConfig.defaultPhysicalCarry}`}
+                        className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <input
+                        value={activeProjOvTarget.dressNote !== undefined ? activeProjOvTarget.dressNote : ''}
+                        onChange={e => updateActiveProjTarget({ dressNote: e.target.value }, { immediate: false })}
+                        placeholder={`服裝提醒（留白沿用：${(isEditingProjTeacher && selectedProjOv.dressNote) || lineConfig.defaultPhysicalDress}）`}
+                        className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {DEFAULT_LINE_DRESS_PRESETS.map(p => (
+                          <button key={p.label} type="button" onClick={() => updateActiveProjTarget({ dressNote: p.text }, { immediate: true })} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-indigo-700">套用：{p.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={activeProjOvTarget.closing !== undefined ? activeProjOvTarget.closing : ''}
+                      onChange={e => updateActiveProjTarget({ closing: e.target.value }, { immediate: false })}
+                      placeholder={`結尾語（留白沿用：${(isEditingProjTeacher && selectedProjOv.closing) || lineConfig.defaultPhysicalClosing}）`}
+                      className="w-full p-2.5 border border-slate-200 rounded-xl bg-white"
+                    />
+
+                    {/* 本專案各老師設定對照表 */}
+                    {projAssignedTeachers.length > 0 && (
+                      <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                        <div className="font-black text-slate-800 text-[11px]">📋 本專案各老師攜帶器材對照一覽</div>
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap justify-between gap-2 text-[11px] px-2 py-1 rounded bg-slate-50">
+                            <span className="font-bold text-slate-600">共用預設</span>
+                            <span className="text-slate-700">
+                              攜帶：{selectedProjOv.carryItems || lineConfig.defaultPhysicalCarry}
+                              {Array.isArray(selectedProjOv.equipments) && selectedProjOv.equipments.length > 0 ? ` ＋ ${selectedProjOv.equipments.join('、')}` : ''}
+                            </span>
+                          </div>
+                          {projAssignedTeachers.map(t => {
+                            const tOv = lineConfig.projectTeacherOverrides?.[`${selectedProj.id}__${t.id}`] || {};
+                            const tCarry = String(tOv.carryItems || '').trim() || selectedProjOv.carryItems || lineConfig.defaultPhysicalCarry;
+                            const tEq = (Array.isArray(tOv.equipments) && tOv.equipments.length > 0)
+                              ? tOv.equipments
+                              : (Array.isArray(selectedProjOv.equipments) ? selectedProjOv.equipments : []);
+                            const hasCustom = hasAnyOverrideValue(tOv);
+                            return (
+                              <div
+                                key={t.id}
+                                onClick={() => setNotifyProjectTeacherId(String(t.id))}
+                                className={`flex flex-wrap justify-between gap-2 text-[11px] px-2 py-1.5 rounded cursor-pointer border ${hasCustom ? 'bg-emerald-50/70 border-emerald-200' : 'bg-white border-slate-100 hover:bg-slate-50'}`}
+                              >
+                                <span className="font-bold text-slate-900">👤 {t.name}{hasCustom ? <span className="ml-1 text-emerald-700 text-[10px]">（已客製）</span> : ''}</span>
+                                <span className="text-slate-700">
+                                  攜帶：{tCarry}{tEq.length > 0 ? ` ＋ ${tEq.join('、')}` : ''}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="lg:col-span-5 space-y-4">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-                <h3 className="text-sm font-black text-slate-900">🎒 常用器材快選標籤</h3>
+                <h3 className="text-sm font-black text-slate-900">🎒 常用器材快選標籤庫（全站共用）</h3>
                 <div className="flex flex-wrap gap-1.5">
                   {(lineConfig.equipments || []).map(eq => (
                     <span key={eq} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 font-bold border border-slate-200">
@@ -4888,7 +5986,7 @@ export default function App() {
                 </form>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-                <h3 className="text-sm font-black text-slate-900">💬 問候語快選庫</h3>
+                <h3 className="text-sm font-black text-slate-900">💬 問候語快選庫（全站共用）</h3>
                 <div className="space-y-1.5">
                   {(lineConfig.greetings || []).map((gr, i) => (
                     <div key={i} className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
@@ -4903,30 +6001,18 @@ export default function App() {
                 </form>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-                <h3 className="text-sm font-black text-slate-900">🌟 線上課主題宣傳句</h3>
-                <div className="space-y-2 max-h-52 overflow-y-auto">
-                  {Object.entries(lineConfig.topicPromos || {}).map(([tn, pt]) => (
-                    <div key={tn} className="p-2 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-1">
-                      <div className="flex justify-between font-black text-indigo-800">
-                        <span>{tn}</span>
-                        <button type="button" onClick={() => { const n = { ...lineConfig.topicPromos }; delete n[tn]; saveLineConfig({ ...lineConfig, topicPromos: n }); }} className="text-slate-400 hover:text-rose-600"><Trash2 size={12} /></button>
-                      </div>
-                      <input value={pt} onChange={e => saveLineConfig({ ...lineConfig, topicPromos: { ...lineConfig.topicPromos, [tn]: e.target.value } })} className="w-full p-1.5 rounded border border-indigo-200 bg-white text-[11px]" />
-                    </div>
-                  ))}
+                <h3 className="text-sm font-black text-slate-900">⚙️ 實體課全站預設文字</h3>
+                <div className="space-y-2">
+                  <input value={lineConfig.defaultPhysicalCarry || ''} onChange={e => saveLineConfig({ ...lineConfig, defaultPhysicalCarry: e.target.value }, { immediate: false })} placeholder="預設貼心攜帶（如：毛巾、水壺）" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50" />
+                  <input value={lineConfig.defaultPhysicalDress || ''} onChange={e => saveLineConfig({ ...lineConfig, defaultPhysicalDress: e.target.value }, { immediate: false })} placeholder="預設服裝提醒" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50" />
+                  <textarea rows={2} value={lineConfig.defaultPhysicalClosing || ''} onChange={e => saveLineConfig({ ...lineConfig, defaultPhysicalClosing: e.target.value }, { immediate: false })} placeholder="預設結尾語" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50" />
                 </div>
-                <form onSubmit={e => { e.preventDefault(); if (!newTopicForm.name.trim() || !newTopicForm.promo.trim()) return; saveLineConfig({ ...lineConfig, topicPromos: { ...lineConfig.topicPromos, [newTopicForm.name.trim()]: newTopicForm.promo.trim() } }); setNewTopicForm({ name: '', promo: '' }); }} className="space-y-2">
-                  <input value={newTopicForm.name} onChange={e => setNewTopicForm({ ...newTopicForm, name: e.target.value })} placeholder="主題名稱" className="w-full p-2 border border-slate-200 rounded-xl" />
-                  <div className="flex gap-2">
-                    <input value={newTopicForm.promo} onChange={e => setNewTopicForm({ ...newTopicForm, promo: e.target.value })} placeholder="對應宣傳句" className="flex-1 p-2 border border-slate-200 rounded-xl" />
-                    <button type="submit" className="px-3.5 py-2 bg-indigo-600 text-white rounded-xl font-bold">+ 新增</button>
-                  </div>
-                </form>
               </div>
             </div>
           </div>
         )}
 
+        {/* === 子分頁 4：綁定與部署 === */}
         {notifySubTab === 'bindings' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
             <div className="lg:col-span-7 space-y-4">
@@ -5007,7 +6093,7 @@ export default function App() {
                 <div className="space-y-2">
                   <div>
                     <label className="text-[11px] font-bold text-slate-600 block mb-1">GAS 網頁應用程式網址（/exec）</label>
-                    <input value={lineConfig.gasWebAppUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, gasWebAppUrl: e.target.value })} placeholder="https://script.google.com/macros/s/.../exec" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
+                    <input value={lineConfig.gasWebAppUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, gasWebAppUrl: e.target.value }, { immediate: false })} placeholder="https://script.google.com/macros/s/.../exec" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
                     <div className="mt-1 text-[11px] font-bold">
                       {!gasUrlTrimmed && <span className="text-amber-700">⚠️ 尚未填入網址，填妥後即可從網站直接發送</span>}
                       {gasUrlTrimmed && isGasDevUrl && <span className="text-rose-700">❌ 這是測試網址（/dev），請改貼 /exec</span>}
@@ -5017,7 +6103,7 @@ export default function App() {
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-600 block mb-1">本網站網址（附在管理員提醒訊息中）</label>
-                    <input value={lineConfig.websiteUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, websiteUrl: e.target.value })} placeholder={typeof window !== 'undefined' ? window.location.origin : 'https://您的網址.vercel.app'} className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
+                    <input value={lineConfig.websiteUrl || ''} onChange={e => saveLineConfig({ ...lineConfig, websiteUrl: e.target.value }, { immediate: false })} placeholder={typeof window !== 'undefined' ? window.location.origin : 'https://您的網址.vercel.app'} className="w-full p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-600 block mb-1">未確認提醒時間（搭配 GAS 觸發器時間）</label>
@@ -5032,15 +6118,16 @@ export default function App() {
 
               <div className="bg-indigo-50/70 p-5 rounded-2xl border border-indigo-200 space-y-2 text-[11px] text-slate-700 leading-relaxed">
                 <h3 className="text-sm font-black text-indigo-900">🚀 Google Apps Script 連動速查</h3>
-                <p>1. 將 <code>line_notification_setup.md</code> 中的完整 <code>Code.gs</code> 貼進 GAS 並填妥指令碼屬性。</p>
-                <p>2. 部署為網頁應用程式（誰可以存取：<strong>所有人</strong>），將 <code>/exec</code> 網址同時貼到 LINE Webhook 與上方欄位。</p>
-                <p>3. 設定兩組時間觸發器：<strong>下午 2 點</strong> 執行 <code>checkAndRemindAdmin</code>，<strong>每 15 分鐘</strong> 執行 <code>sendConfirmedToTeachers</code>。</p>
+                <p>1. 請使用右側最新的省流量版 <code>Code.gs (v2.2)</code> 部署。</p>
+                <p>2. 線上課專屬主題與同專案個別老師器材都在核准時自動寫入訊息草稿，<strong>本次更新無需重新部署 GAS</strong>！</p>
+                <p>3. 兩組時間觸發器：<strong>下午 2 點</strong> 執行 <code>checkAndRemindAdmin</code>，<strong>每 15～30 分鐘</strong> 執行 <code>sendConfirmedToTeachers</code>。</p>
                 <p className="text-rose-700 font-bold">4. Vercel 部署請確認只保留最新 <code>App.jsx</code>（避免入口檔誤讀舊 <code>App.tsx</code>）。</p>
               </div>
             </div>
           </div>
         )}
 
+        {/* === 子分頁 5：發送紀錄 === */}
         {notifySubTab === 'logs' && (
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center text-xs">
@@ -6064,10 +7151,14 @@ export default function App() {
                 const tplId = `tpl_${Date.now()}`;
                 const matchedT = teachers.find(t => t.name === templateModal.payeeName.trim());
                 await setDoc(doc(db, 'payroll_templates', tplId), {
-                  id: tplId, category: templateModal.category, payeeName: templateModal.payeeName.trim(),
+                  id: tplId,
+                  category: templateModal.category,
+                  payeeName: templateModal.payeeName.trim(),
                   teacherId: matchedT ? String(matchedT.id) : '',
-                  amount: Number(templateModal.amount) || 0, description: templateModal.description.trim(),
-                  projectTag: templateModal.projectTag, autoGenerateMonthly: Boolean(templateModal.autoGenerateMonthly)
+                  amount: Number(templateModal.amount) || 0,
+                  description: templateModal.description.trim(),
+                  projectTag: templateModal.projectTag,
+                  autoGenerateMonthly: Boolean(templateModal.autoGenerateMonthly)
                 });
                 setTemplateModal({ ...templateModal, description: '', amount: 0 });
               }}
@@ -6084,7 +7175,7 @@ export default function App() {
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <input required placeholder="領款人姓名" value={templateModal.payeeName} onChange={e => setTemplateModal({ ...templateModal, payeeName: e.target.value })} className="p-2 border border-slate-200 rounded-lg bg-white" />
+                <input required list="teacher-names-list" placeholder="領款人姓名" value={templateModal.payeeName} onChange={e => setTemplateModal({ ...templateModal, payeeName: e.target.value })} className="p-2 border border-slate-200 rounded-lg bg-white" />
                 <input type="number" required placeholder="金額" value={templateModal.amount} onChange={e => setTemplateModal({ ...templateModal, amount: e.target.value })} className="p-2 border border-slate-200 rounded-lg bg-white" />
               </div>
               <input required placeholder="項目說明（如：每月固定行政薪資）" value={templateModal.description} onChange={e => setTemplateModal({ ...templateModal, description: e.target.value })} className="w-full p-2 border border-slate-200 rounded-lg bg-white" />
@@ -6098,10 +7189,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal 6: 個人專屬薪資對帳單（LINE 推播版） */}
+      {/* Modal 6: 個人專屬薪資對帳明細單（改用 LINE 官方帳號推播） */}
       {statementModal.isOpen && statementSummary && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[120] p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200 text-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-200">
             <div className="flex justify-between items-start border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold text-indigo-600 uppercase">個人薪資對帳明細單</span>
@@ -6110,17 +7201,33 @@ export default function App() {
               <button type="button" onClick={() => setStatementModal({ isOpen: false, personName: '' })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-slate-900 text-white p-3 rounded-xl"><div className="text-slate-300">實際待撥總額</div><div className="text-lg font-black mt-0.5">${statementSummary.pendingTotal.toLocaleString()}</div></div>
-              <div className="bg-amber-50 p-3 rounded-xl border border-amber-100"><div className="text-amber-700">未付代墊款</div><div className="text-base font-black text-amber-800 mt-0.5">${statementSummary.cat0Unpaid.toLocaleString()}</div>{statementSummary.cat0Paid > 0 && <div className="text-[10px] text-emerald-700">已付 ${statementSummary.cat0Paid.toLocaleString()}</div>}</div>
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200"><div className="text-slate-500">行政費用</div><div className="text-base font-black text-slate-900 mt-0.5">${statementSummary.cat1.toLocaleString()}</div></div>
-              <div className="bg-indigo-50 p-3 rounded-xl border border-indigo-100"><div className="text-indigo-700">教課費 ({statementSummary.totalHours.toFixed(1)}hr)</div><div className="text-base font-black text-indigo-900 mt-0.5">${statementSummary.cat2Teaching.toLocaleString()}</div></div>
-              <div className="bg-purple-50 p-3 rounded-xl border border-purple-100"><div className="text-purple-700">🌟 Bonus ({statementSummary.bonusInfo.label})</div><div className="text-base font-black text-purple-900 mt-0.5">${statementSummary.cat2Bonus.toLocaleString()}</div></div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="bg-slate-900 text-white p-3 rounded-xl">
+                <div className="text-slate-300">實際待撥總額</div>
+                <div className="text-lg font-black mt-0.5">${statementSummary.pendingTotal.toLocaleString()}</div>
+              </div>
+              <div className="bg-amber-50 p-3 rounded-xl border border-amber-100">
+                <div className="text-amber-700">未付代墊款</div>
+                <div className="text-base font-black text-amber-800 mt-0.5">${statementSummary.cat0Unpaid.toLocaleString()}</div>
+                {statementSummary.cat0Paid > 0 && <div className="text-[10px] text-emerald-700">已先付 ${statementSummary.cat0Paid.toLocaleString()}</div>}
+              </div>
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div className="text-slate-500">行政費用</div>
+                <div className="text-base font-black text-slate-900 mt-0.5">${statementSummary.cat1.toLocaleString()}</div>
+              </div>
+              <div className="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                <div className="text-indigo-700">教課費 ({statementSummary.totalHours.toFixed(1)}hr)</div>
+                <div className="text-base font-black text-indigo-900 mt-0.5">${statementSummary.cat2Teaching.toLocaleString()}</div>
+              </div>
+              <div className="bg-purple-50 p-3 rounded-xl border border-purple-100">
+                <div className="text-purple-700">🌟 Bonus ({statementSummary.bonusInfo.label})</div>
+                <div className="text-base font-black text-purple-900 mt-0.5">${statementSummary.cat2Bonus.toLocaleString()}</div>
+              </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 text-xs">
               {statementSummary.records.map(r => (
-                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center">
+                <div key={r.id} className="p-2.5 rounded-xl border border-slate-200 flex justify-between items-center gap-2">
                   <div>
                     <span className={`px-1.5 py-0.5 rounded font-bold mr-2 ${r.isAutoBonus ? 'bg-purple-100 text-purple-800' : 'bg-slate-100'}`}>
                       {r.isAutoBonus ? '🌟 Bonus' : r.category === '0' ? '代墊' : r.category === '1' ? '行政' : '教課'}
@@ -6128,22 +7235,34 @@ export default function App() {
                     <span className="font-semibold text-slate-800">{r.description}</span>
                     {r.category === '0' && r.paidStatus === 'paid' && <span className="ml-2 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">已先付款</span>}
                   </div>
-                  <span className={`font-black ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>${Number(r.amount).toLocaleString()}</span>
+                  <span className={`font-black shrink-0 ${r.category === '0' && r.paidStatus === 'paid' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                    ${Number(r.amount).toLocaleString()}
+                  </span>
                 </div>
               ))}
             </div>
 
             <div className="flex flex-wrap gap-2 pt-2">
-              <button type="button" onClick={() => handleSafeCopyWithPreview(buildSalaryLineBubbleText(statementSummary), '對帳單已備妥')} className="flex-1 py-2.5 bg-slate-900 text-white rounded-xl font-bold flex items-center justify-center gap-1.5"><Copy size={13} /> 複製對帳單</button>
+              <button
+                type="button"
+                onClick={() => handleSafeCopyWithPreview(buildSalaryLineBubbleText(statementSummary), `${statementSummary.payeeName} 對帳明細（含 LINE 回覆指引）已備妥`)}
+                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Copy size={14} /> 複製文字對帳單
+              </button>
               {isAdmin && (
                 <button
                   type="button"
                   disabled={notifySendingKey === `salary_${selectedPayrollMonth}_${statementSummary.payeeName}` || notifySendingKey === 'salary_batch'}
                   onClick={() => handleSendSalaryConfirmationLine(statementSummary)}
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl font-bold flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
                 >
-                  <Send size={13} />
-                  {notifySendingKey === `salary_${selectedPayrollMonth}_${statementSummary.payeeName}` ? '推播中...' : statementSummary.isLineBound ? 'LINE 推播薪資確認' : '複製並提醒綁 LINE'}
+                  <Send size={14} />
+                  {notifySendingKey === `salary_${selectedPayrollMonth}_${statementSummary.payeeName}`
+                    ? '推播中...'
+                    : statementSummary.isLineBound
+                      ? 'LINE 推播薪資確認'
+                      : '未綁 LINE（改為複製明細）'}
                 </button>
               )}
             </div>
@@ -6154,14 +7273,15 @@ export default function App() {
       {/* Modal 7: 專案分類管理 */}
       {tagManagerModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[130] p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-6 space-y-4 text-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">管理專案分類</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">修改名稱會自動同步現有專案與薪資紀錄</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">修改名稱會自動同步現有專案、薪資明細與樣板</p>
               </div>
-              <button type="button" onClick={() => setTagManagerModal({ isOpen: false, newTag: '', editingIndex: -1, editingValue: '' })} className="text-slate-400"><XCircle size={20} /></button>
+              <button type="button" onClick={() => setTagManagerModal({ isOpen: false, newTag: '', editingIndex: -1, editingValue: '' })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
+
             <form
               onSubmit={async e => {
                 e.preventDefault();
@@ -6171,66 +7291,71 @@ export default function App() {
                 await setDoc(doc(db, 'settings', 'project_tags'), { tags: [...projectTags, trimmed] });
                 setTagManagerModal({ ...tagManagerModal, newTag: '' });
               }}
-              className="flex gap-2"
+              className="flex gap-2 text-xs"
             >
-              <input value={tagManagerModal.newTag} onChange={e => setTagManagerModal({ ...tagManagerModal, newTag: e.target.value })} placeholder="輸入新專案分類名稱" className="flex-1 p-2.5 border border-slate-200 rounded-xl" />
-              <button type="submit" className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-xl shrink-0">新增</button>
+              <input value={tagManagerModal.newTag} onChange={e => setTagManagerModal({ ...tagManagerModal, newTag: e.target.value })} placeholder="輸入新專案分類名稱（如：企業包班）" className="flex-1 p-2.5 border border-slate-200 rounded-xl outline-none focus:border-indigo-500" />
+              <button type="submit" className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shrink-0">新增</button>
             </form>
+
             <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
-              {projectTags.map((tag, idx) => (
-                <div key={`${tag}_${idx}`} className="p-2.5 flex items-center justify-between gap-2 hover:bg-slate-50">
-                  {tagManagerModal.editingIndex === idx ? (
-                    <div className="flex-1 flex items-center gap-1.5">
-                      <input autoFocus value={tagManagerModal.editingValue} onChange={e => setTagManagerModal({ ...tagManagerModal, editingValue: e.target.value })} className="flex-1 px-2.5 py-1.5 border border-indigo-400 rounded-lg font-bold" />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const newVal = tagManagerModal.editingValue.trim();
-                          if (!newVal) return;
-                          if (newVal !== tag && projectTags.includes(newVal)) return showAlert(`分類「${newVal}」已經存在！`);
-                          await setDoc(doc(db, 'settings', 'project_tags'), { tags: projectTags.map((t, i) => (i === idx ? newVal : t)) });
-                          if (newVal !== tag) {
-                            for (const c of courses.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'courses', c.id), { ...c, projectTag: newVal });
-                            for (const r of payrollRecords.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'payroll_records', r.id), { ...r, projectTag: newVal });
-                            for (const tpl of payrollTemplates.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'payroll_templates', tpl.id), { ...tpl, projectTag: newVal });
-                            if (courseModal.projectTag === tag) setCourseModal(p => ({ ...p, projectTag: newVal }));
-                            if (courseFilterTag === tag) setCourseFilterTag(newVal);
-                          }
-                          setTagManagerModal({ ...tagManagerModal, editingIndex: -1, editingValue: '' });
-                        }}
-                        className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg font-bold"
-                      >
-                        儲存
-                      </button>
-                      <button type="button" onClick={() => setTagManagerModal({ ...tagManagerModal, editingIndex: -1, editingValue: '' })} className="px-2.5 py-1.5 bg-slate-100 rounded-lg font-bold">取消</button>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="font-bold text-slate-800 px-1">{tag}</span>
-                      <div className="flex gap-1">
-                        <button type="button" onClick={() => setTagManagerModal({ ...tagManagerModal, editingIndex: idx, editingValue: tag })} className="p-1.5 text-slate-400 hover:text-indigo-600"><Edit3 size={14} /></button>
+              {projectTags.map((tag, idx) => {
+                const isEditing = tagManagerModal.editingIndex === idx;
+                return (
+                  <div key={`${tag}_${idx}`} className="p-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50">
+                    {isEditing ? (
+                      <div className="flex-1 flex items-center gap-1.5">
+                        <input autoFocus value={tagManagerModal.editingValue} onChange={e => setTagManagerModal({ ...tagManagerModal, editingValue: e.target.value })} className="flex-1 px-2.5 py-1.5 border border-indigo-400 rounded-lg font-bold outline-none" />
                         <button
                           type="button"
-                          onClick={() => {
-                            if (projectTags.length <= 1) return showAlert('至少需保留一個專案分類！');
-                            showConfirm(`確定刪除分類「${tag}」嗎？`, async () => {
-                              const nextTags = projectTags.filter((_, i) => i !== idx);
-                              await setDoc(doc(db, 'settings', 'project_tags'), { tags: nextTags });
-                              if (courseFilterTag === tag) setCourseFilterTag('ALL');
-                              if (courseModal.projectTag === tag) setCourseModal(p => ({ ...p, projectTag: nextTags[0] }));
-                            });
+                          onClick={async () => {
+                            const newVal = tagManagerModal.editingValue.trim();
+                            if (!newVal) return;
+                            if (newVal !== tag && projectTags.includes(newVal)) return showAlert(`分類「${newVal}」已經存在！`);
+                            await setDoc(doc(db, 'settings', 'project_tags'), { tags: projectTags.map((t, i) => (i === idx ? newVal : t)) });
+                            if (newVal !== tag) {
+                              for (const c of courses.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'courses', c.id), { ...c, projectTag: newVal });
+                              for (const r of payrollRecords.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'payroll_records', r.id), { ...r, projectTag: newVal });
+                              for (const tpl of payrollTemplates.filter(x => x.projectTag === tag)) await setDoc(doc(db, 'payroll_templates', tpl.id), { ...tpl, projectTag: newVal });
+                              if (courseModal.projectTag === tag) setCourseModal(prev => ({ ...prev, projectTag: newVal }));
+                              if (courseFilterTag === tag) setCourseFilterTag(newVal);
+                            }
+                            setTagManagerModal({ ...tagManagerModal, editingIndex: -1, editingValue: '' });
                           }}
-                          className="p-1.5 text-slate-400 hover:text-rose-600"
+                          className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg font-bold"
                         >
-                          <Trash2 size={14} />
+                          儲存
                         </button>
+                        <button type="button" onClick={() => setTagManagerModal({ ...tagManagerModal, editingIndex: -1, editingValue: '' })} className="px-2.5 py-1.5 bg-slate-100 text-slate-600 rounded-lg font-bold">取消</button>
                       </div>
-                    </>
-                  )}
-                </div>
-              ))}
+                    ) : (
+                      <>
+                        <span className="font-bold text-slate-800 px-1">{tag}</span>
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={() => setTagManagerModal({ ...tagManagerModal, editingIndex: idx, editingValue: tag })} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"><Edit3 size={14} /></button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (projectTags.length <= 1) return showAlert('至少需保留一個專案分類！');
+                              showConfirm(`確定要刪除分類「${tag}」嗎？`, async () => {
+                                const nextTags = projectTags.filter((_, i) => i !== idx);
+                                await setDoc(doc(db, 'settings', 'project_tags'), { tags: nextTags });
+                                if (courseFilterTag === tag) setCourseFilterTag('ALL');
+                                if (courseModal.projectTag === tag) setCourseModal(prev => ({ ...prev, projectTag: nextTags[0] }));
+                              });
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            <button type="button" onClick={() => setTagManagerModal({ isOpen: false, newTag: '', editingIndex: -1, editingValue: '' })} className="w-full py-2.5 bg-slate-900 text-white rounded-xl font-bold">完成</button>
+
+            <button type="button" onClick={() => setTagManagerModal({ isOpen: false, newTag: '', editingIndex: -1, editingValue: '' })} className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-xs font-bold">完成</button>
           </div>
         </div>
       )}
@@ -6242,9 +7367,14 @@ export default function App() {
             onSubmit={async e => {
               e.preventDefault();
               const res = await submitBatchData({
-                courseName: addModal.reason, startDate: addModal.date, endDate: addModal.isRepeat ? addModal.endDate : addModal.date,
-                daysOfWeek: [parseLocalDate(addModal.date).getDay()], startTime: TIMES[addModal.startIdx], endTime: END_TIMES[addModal.endIdx + 1] || '21:00',
-                eventType: addModal.eventType, note: addModal.note
+                courseName: addModal.reason,
+                startDate: addModal.date,
+                endDate: addModal.isRepeat ? addModal.endDate : addModal.date,
+                daysOfWeek: [parseLocalDate(addModal.date).getDay()],
+                startTime: TIMES[addModal.startIdx],
+                endTime: END_TIMES[addModal.endIdx + 1] || '21:00',
+                eventType: addModal.eventType,
+                note: addModal.note
               }, addModal.teacherId, null, null, null, null, !addModal.isRepeat);
               if (!res.success) return showAlert(res.msg);
               setAddModal({ ...addModal, isOpen: false });
@@ -6257,50 +7387,94 @@ export default function App() {
               <h3 className="text-base font-black text-slate-900">新增時段排程</h3>
               <button type="button" onClick={() => { setAddModal({ ...addModal, isOpen: false }); setSelection(null); }} className="text-slate-400"><XCircle size={20} /></button>
             </div>
+
             <div className="bg-slate-50 p-3 rounded-xl space-y-2 border border-slate-200/80">
               <div className="font-bold text-slate-700">日期：{addModal.date}</div>
               <div className="grid grid-cols-2 gap-2">
-                <select value={TIMES[addModal.startIdx] || '09:00'} onChange={e => { const idx = TIMES.indexOf(e.target.value); if (idx >= 0) setAddModal(p => ({ ...p, startIdx: idx, endIdx: Math.max(idx, p.endIdx) })); }} className="p-2 border border-slate-200 rounded-lg bg-white font-bold">
-                  {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-                <select value={END_TIMES[addModal.endIdx + 1] || '21:00'} onChange={e => { const pos = END_TIMES.indexOf(e.target.value); if (pos > 0) setAddModal(p => ({ ...p, endIdx: pos - 1 })); }} className="p-2 border border-slate-200 rounded-lg bg-white font-bold">
-                  {getAvailableEndTimes(TIMES[addModal.startIdx] || '08:00').map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">開始時間</label>
+                  <select
+                    value={TIMES[addModal.startIdx] || '09:00'}
+                    onChange={e => {
+                      const nextStartIdx = TIMES.indexOf(e.target.value);
+                      if (nextStartIdx >= 0) setAddModal(prev => ({ ...prev, startIdx: nextStartIdx, endIdx: Math.max(nextStartIdx, prev.endIdx) }));
+                    }}
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-bold text-slate-800"
+                  >
+                    {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">結束時間</label>
+                  <select
+                    value={END_TIMES[addModal.endIdx + 1] || '21:00'}
+                    onChange={e => {
+                      const endPos = END_TIMES.indexOf(e.target.value);
+                      if (endPos > 0) setAddModal(prev => ({ ...prev, endIdx: endPos - 1 }));
+                    }}
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-bold text-slate-800"
+                  >
+                    {getAvailableEndTimes(TIMES[addModal.startIdx] || '08:00').map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
               </div>
             </div>
+
             {isAdmin && (
-              <select value={addModal.teacherId} onChange={e => setAddModal({ ...addModal, teacherId: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
-                {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
-              </select>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">指派授課老師</label>
+                <select value={addModal.teacherId} onChange={e => setAddModal({ ...addModal, teacherId: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
+                  {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                </select>
+              </div>
             )}
+
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setAddModal({ ...addModal, eventType: isAdmin ? 'course' : 'pending' })} className={`py-2 rounded-xl font-bold border ${addModal.eventType !== 'unavailable' ? 'bg-indigo-50 border-indigo-400 text-indigo-700' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>📘 安排課程</button>
               <button type="button" onClick={() => setAddModal({ ...addModal, eventType: 'unavailable' })} className={`py-2 rounded-xl font-bold border ${addModal.eventType === 'unavailable' ? 'bg-slate-800 border-slate-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>🚫 無法排課</button>
             </div>
-            <input list="course-names-list" required={addModal.eventType !== 'unavailable'} value={addModal.reason} onChange={e => setAddModal({ ...addModal, reason: e.target.value })} placeholder={addModal.eventType === 'unavailable' ? '原因（選填）' : '輸入或選擇課程名稱'} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">課程名稱 / 原因</label>
+              <input list="course-names-list" required={addModal.eventType !== 'unavailable'} value={addModal.reason} onChange={e => setAddModal({ ...addModal, reason: e.target.value })} placeholder={addModal.eventType === 'unavailable' ? '原因（選填，例如：事假）' : '輸入或下拉選擇開課專案名稱'} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+            </div>
+
             <div className="space-y-2">
-              <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={Boolean(addModal.isRepeat)} onChange={e => setAddModal({ ...addModal, isRepeat: e.target.checked })} className="accent-indigo-600" />每週固定重複排課直到指定日期</label>
+              <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={Boolean(addModal.isRepeat)} onChange={e => setAddModal({ ...addModal, isRepeat: e.target.checked })} className="accent-indigo-600" />
+                每週固定重複排課直到指定日期
+              </label>
               {addModal.isRepeat && <input type="date" value={addModal.endDate} onChange={e => setAddModal({ ...addModal, endDate: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl" />}
             </div>
-            <input value={addModal.note} onChange={e => setAddModal({ ...addModal, note: e.target.value })} placeholder="備註（選填）" className="w-full p-2.5 border border-slate-200 rounded-xl" />
+
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">備註（選填）</label>
+              <input value={addModal.note} onChange={e => setAddModal({ ...addModal, note: e.target.value })} placeholder="備註說明..." className="w-full p-2.5 border border-slate-200 rounded-xl" />
+            </div>
+
             <div className="flex gap-2">
               <button type="button" onClick={() => { setAddModal({ ...addModal, isOpen: false }); setSelection(null); }} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">確認新增</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">確認新增</button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Modal 9: 月曆新增排程 */}
+      {/* Modal 9: 線上課月曆新增排程 */}
       {calendarAddModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[122] p-4 backdrop-blur-sm">
           <form
             onSubmit={async e => {
               e.preventDefault();
               const res = await submitBatchData({
-                courseName: calendarAddModal.reason, startDate: calendarAddModal.date, endDate: calendarAddModal.isRepeat ? calendarAddModal.endDate : calendarAddModal.date,
-                daysOfWeek: [parseLocalDate(calendarAddModal.date).getDay()], startTime: calendarAddModal.startTime, endTime: calendarAddModal.endTime,
-                eventType: calendarAddModal.eventType, note: calendarAddModal.note
+                courseName: calendarAddModal.reason,
+                startDate: calendarAddModal.date,
+                endDate: calendarAddModal.isRepeat ? calendarAddModal.endDate : calendarAddModal.date,
+                daysOfWeek: [parseLocalDate(calendarAddModal.date).getDay()],
+                startTime: calendarAddModal.startTime,
+                endTime: calendarAddModal.endTime,
+                eventType: calendarAddModal.eventType,
+                note: calendarAddModal.note
               }, calendarAddModal.teacherId, null, null, null, null, !calendarAddModal.isRepeat);
               if (!res.success) return showAlert(res.msg);
               setCalendarAddModal({ ...calendarAddModal, isOpen: false });
@@ -6312,29 +7486,47 @@ export default function App() {
               <h3 className="text-base font-black text-slate-900">月曆新增排程（{calendarAddModal.date}）</h3>
               <button type="button" onClick={() => setCalendarAddModal({ ...calendarAddModal, isOpen: false })} className="text-slate-400"><XCircle size={20} /></button>
             </div>
+
             {isAdmin && (
-              <select value={calendarAddModal.teacherId} onChange={e => setCalendarAddModal({ ...calendarAddModal, teacherId: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold">
-                {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
-              </select>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">授課老師</label>
+                <select value={calendarAddModal.teacherId} onChange={e => setCalendarAddModal({ ...calendarAddModal, teacherId: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold">
+                  {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                </select>
+              </div>
             )}
-            <input list="course-names-list" required value={calendarAddModal.reason} onChange={e => setCalendarAddModal({ ...calendarAddModal, reason: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">課程名稱</label>
+              <input list="course-names-list" required value={calendarAddModal.reason} onChange={e => setCalendarAddModal({ ...calendarAddModal, reason: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
-              <select value={calendarAddModal.startTime} onChange={e => { const ns = e.target.value; const ve = getAvailableEndTimes(ns); setCalendarAddModal({ ...calendarAddModal, startTime: ns, endTime: ve.includes(calendarAddModal.endTime) ? calendarAddModal.endTime : (ve[1] || ve[0] || '21:00') }); }} className="p-2.5 border border-slate-200 rounded-xl">
+              <select
+                value={calendarAddModal.startTime}
+                onChange={e => {
+                  const nextS = e.target.value;
+                  const validEnds = getAvailableEndTimes(nextS);
+                  setCalendarAddModal({ ...calendarAddModal, startTime: nextS, endTime: validEnds.includes(calendarAddModal.endTime) ? calendarAddModal.endTime : (validEnds[1] || validEnds[0] || '21:00') });
+                }}
+                className="p-2.5 border border-slate-200 rounded-xl"
+              >
                 {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
               <select value={calendarAddModal.endTime} onChange={e => setCalendarAddModal({ ...calendarAddModal, endTime: e.target.value })} className="p-2.5 border border-slate-200 rounded-xl">
                 {getAvailableEndTimes(calendarAddModal.startTime).map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
+
             <div className="flex gap-2">
               <button type="button" onClick={() => setCalendarAddModal({ ...calendarAddModal, isOpen: false })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">新增排程</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">新增排程</button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Modal 10: 編輯排程（含對外時間、主題、器材與代課申請） */}
+      {/* Modal 10: 編輯排程紀錄（保留既有通知中繼欄位與停課狀態） */}
       {adminEditModal.isOpen && adminEditModal.group && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[124] p-4 backdrop-blur-sm">
           <form
@@ -6344,6 +7536,8 @@ export default function App() {
               let finalNote = String(adminEditModal.note || '').trim();
               let originalTeacherId = null;
               let originalNote = '';
+              const baseEv = adminEditModal.group.events?.[0] || {};
+
               if (!isAdmin && adminEditModal.isSubstitute) {
                 if (!adminEditModal.substituteTeacherId) return showAlert('請選擇要請哪一位老師代課！');
                 const subName = teachers.find(t => String(t.id) === String(adminEditModal.substituteTeacherId))?.name || '其他老師';
@@ -6355,55 +7549,59 @@ export default function App() {
               }
 
               const extraTokens = String(adminEditModal.extraEquip || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
-              const mergedEquips = Array.from(new Set([...(adminEditModal.equipments || []), ...extraTokens]));
-              const newGlobals = extraTokens.filter(eq => !(lineConfig.equipments || []).includes(eq));
-              if (newGlobals.length > 0 && isAdmin) await saveLineConfig({ ...lineConfig, equipments: [...(lineConfig.equipments || []), ...newGlobals] });
+              const baseEquips = Array.isArray(adminEditModal.equipments) ? adminEditModal.equipments : [];
+              const finalEquips = extraTokens.length > 0
+                ? Array.from(new Set([...baseEquips.filter(x => x !== '無須器材'), ...extraTokens]))
+                : baseEquips;
 
-              const firstEv = adminEditModal.group.events?.[0] || {};
               const res = await submitBatchData({
-                courseName: adminEditModal.reason, startDate: adminEditModal.startDate, endDate: adminEditModal.endDate,
+                courseName: adminEditModal.reason,
+                startDate: adminEditModal.startDate,
+                endDate: adminEditModal.endDate,
                 daysOfWeek: adminEditModal.group.isBatch ? adminEditModal.daysOfWeek : [parseLocalDate(adminEditModal.startDate).getDay()],
-                startTime: adminEditModal.startTime, endTime: adminEditModal.endTime,
-                eventType: isAdmin ? adminEditModal.type : 'pending', note: finalNote,
+                startTime: adminEditModal.startTime,
+                endTime: adminEditModal.endTime,
+                eventType: isAdmin ? adminEditModal.type : 'pending',
+                note: finalNote,
                 displayTime: String(adminEditModal.displayTime || '').trim(),
                 courseTopic: String(adminEditModal.courseTopic || '').trim(),
-                equipments: mergedEquips,
-                isCancelled: Boolean(firstEv.isCancelled), cancelReason: String(firstEv.cancelReason || '').trim(),
-                originalTeacherId, originalNote
+                coursePromo: String(baseEv.coursePromo || '').trim(),
+                equipments: finalEquips,
+                isCancelled: Boolean(baseEv.isCancelled),
+                cancelReason: String(baseEv.cancelReason || '').trim(),
+                originalTeacherId,
+                originalNote
               }, targetTeacherId, adminEditModal.group.isBatch ? adminEditModal.group.id : null, adminEditModal.group.sortTime, adminEditModal.group.createdBy, adminEditModal.group.isBatch ? null : adminEditModal.group.id, !adminEditModal.group.isBatch);
               if (!res.success) return showAlert(res.msg);
-              setNotifyCustomTexts(prev => {
-                const next = { ...prev };
-                const prefix = `${adminEditModal.startDate}_`;
-                Object.keys(next).forEach(k => { if (k.startsWith(prefix)) delete next[k]; });
-                return next;
-              });
               setAdminEditModal({ ...adminEditModal, isOpen: false });
               if (res.isPending) showAlert(adminEditModal.isSubstitute ? '已送出代課申請，等待管理員審核確認！' : '已送出修改申請，等待管理員審核確認！');
             }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto space-y-4 border border-slate-200 text-xs"
+            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-black text-slate-900">編輯排程紀錄</h3>
-                {adminEditModal.group.events?.[0]?.isCancelled && (
-                  <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">已停課</span>
-                )}
-              </div>
-              <button type="button" onClick={() => setAdminEditModal({ ...adminEditModal, isOpen: false })} className="text-slate-400"><XCircle size={20} /></button>
+              <h3 className="text-base font-black text-slate-900">編輯排程紀錄</h3>
+              <button type="button" onClick={() => setAdminEditModal({ ...adminEditModal, isOpen: false })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
+
             {isAdmin && (
               <div className="grid grid-cols-2 gap-2">
-                <select value={adminEditModal.teacherId} onChange={e => setAdminEditModal({ ...adminEditModal, teacherId: e.target.value })} className="p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
-                  {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
-                </select>
-                <select value={adminEditModal.type} onChange={e => setAdminEditModal({ ...adminEditModal, type: e.target.value })} className="p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
-                  <option value="course">📘 正式課程</option>
-                  <option value="unavailable">🚫 無法排課</option>
-                  <option value="pending">⏳ 待審核</option>
-                </select>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">授課老師</label>
+                  <select value={adminEditModal.teacherId} onChange={e => setAdminEditModal({ ...adminEditModal, teacherId: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
+                    {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">類型</label>
+                  <select value={adminEditModal.type} onChange={e => setAdminEditModal({ ...adminEditModal, type: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold bg-white">
+                    <option value="course">📘 正式課程</option>
+                    <option value="unavailable">🚫 無法排課</option>
+                    <option value="pending">⏳ 待審核</option>
+                  </select>
+                </div>
               </div>
             )}
+
             {!isAdmin && adminEditModal.group.type !== 'unavailable' && (
               <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
                 <label className="flex items-center gap-2 font-bold text-indigo-900 cursor-pointer">
@@ -6411,17 +7609,30 @@ export default function App() {
                   🔄 本堂課需要請其他老師代課
                 </label>
                 {adminEditModal.isSubstitute && (
-                  <select required value={adminEditModal.substituteTeacherId} onChange={e => setAdminEditModal({ ...adminEditModal, substituteTeacherId: e.target.value })} className="w-full p-2 border border-indigo-300 rounded-lg bg-white font-bold">
+                  <select required value={adminEditModal.substituteTeacherId} onChange={e => setAdminEditModal({ ...adminEditModal, substituteTeacherId: e.target.value })} className="w-full p-2 border border-indigo-300 rounded-lg bg-white font-bold text-slate-800">
                     <option value="">-- 請選擇代課老師 --</option>
                     {teachers.filter(t => String(t.id) !== String(currentUser.teacherId)).map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
                   </select>
                 )}
               </div>
             )}
-            <input list="course-names-list" required={adminEditModal.type !== 'unavailable'} value={adminEditModal.reason} onChange={e => setAdminEditModal({ ...adminEditModal, reason: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">課程名稱 / 原因</label>
+              <input list="course-names-list" required={adminEditModal.type !== 'unavailable'} value={adminEditModal.reason} onChange={e => setAdminEditModal({ ...adminEditModal, reason: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+            </div>
+
             <div className="grid grid-cols-3 gap-2">
               <input type="date" value={adminEditModal.startDate} onChange={e => setAdminEditModal({ ...adminEditModal, startDate: e.target.value, endDate: adminEditModal.group.isBatch ? adminEditModal.endDate : e.target.value })} className="p-2.5 border border-slate-200 rounded-xl font-semibold" />
-              <select value={adminEditModal.startTime} onChange={e => { const ns = e.target.value; const ve = getAvailableEndTimes(ns); setAdminEditModal({ ...adminEditModal, startTime: ns, endTime: ve.includes(adminEditModal.endTime) ? adminEditModal.endTime : (ve[0] || '21:00') }); }} className="p-2.5 border border-slate-200 rounded-xl bg-white">
+              <select
+                value={adminEditModal.startTime}
+                onChange={e => {
+                  const nextS = e.target.value;
+                  const validEnds = getAvailableEndTimes(nextS);
+                  setAdminEditModal({ ...adminEditModal, startTime: nextS, endTime: validEnds.includes(adminEditModal.endTime) ? adminEditModal.endTime : (validEnds[0] || '21:00') });
+                }}
+                className="p-2.5 border border-slate-200 rounded-xl bg-white"
+              >
                 {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
               <select value={adminEditModal.endTime} onChange={e => setAdminEditModal({ ...adminEditModal, endTime: e.target.value })} className="p-2.5 border border-slate-200 rounded-xl bg-white">
@@ -6429,45 +7640,28 @@ export default function App() {
               </select>
             </div>
 
-            {isAdmin && adminEditModal.type !== 'unavailable' && (
-              <div className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2">
-                <div className="font-bold text-indigo-900">LINE 課程提醒欄位（選填）</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input value={adminEditModal.displayTime || ''} onChange={e => setAdminEditModal({ ...adminEditModal, displayTime: e.target.value })} placeholder="對外公告時間（如 08:50–09:40）" className="p-2 border border-slate-200 rounded-lg bg-white" />
-                  <input list="line-topic-list" value={adminEditModal.courseTopic || ''} onChange={e => setAdminEditModal({ ...adminEditModal, courseTopic: e.target.value })} placeholder="課程主題（如 肌力平衡）" className="p-2 border border-slate-200 rounded-lg bg-white" />
-                  <datalist id="line-topic-list">{Object.keys(lineConfig.topicPromos || {}).map(k => <option key={k} value={k} />)}</datalist>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {(lineConfig.equipments || []).map(eq => {
-                    const active = (adminEditModal.equipments || []).includes(eq);
-                    return (
-                      <button
-                        key={eq}
-                        type="button"
-                        onClick={() => setAdminEditModal(p => {
-                          const cur = p.equipments || [];
-                          if (eq === '無須器材') return { ...p, equipments: active ? [] : ['無須器材'] };
-                          const cleaned = cur.filter(x => x !== '無須器材');
-                          return { ...p, equipments: active ? cleaned.filter(x => x !== eq) : [...cleaned, eq] };
-                        })}
-                        className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}`}
-                      >
-                        {active ? '✓ ' : ''}{eq}
-                      </button>
-                    );
-                  })}
-                </div>
-                <input value={adminEditModal.extraEquip || ''} onChange={e => setAdminEditModal({ ...adminEditModal, extraEquip: e.target.value })} placeholder="新增自訂器材（多個可用頓號分隔）" className="w-full p-2 border border-slate-200 rounded-lg bg-white" />
-              </div>
-            )}
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">備註（選填）</label>
+              <input value={adminEditModal.note} onChange={e => setAdminEditModal({ ...adminEditModal, note: e.target.value })} placeholder="備註說明..." className="w-full p-2.5 border border-slate-200 rounded-xl" />
+            </div>
 
-            <input value={adminEditModal.note} onChange={e => setAdminEditModal({ ...adminEditModal, note: e.target.value })} placeholder="備註（選填）" className="w-full p-2.5 border border-slate-200 rounded-xl" />
             <div className="flex gap-2 pt-1">
               {isAdmin && (
-                <button type="button" onClick={() => showConfirm('確定刪除此筆排程紀錄嗎？', async () => { for (const ev of adminEditModal.group.events) await deleteDoc(doc(db, 'events', ev.id)); setAdminEditModal({ ...adminEditModal, isOpen: false }); })} className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl font-bold flex items-center gap-1"><Trash2 size={15} /> 刪除</button>
+                <button
+                  type="button"
+                  onClick={() => showConfirm('確定刪除此筆排程紀錄嗎？', async () => {
+                    for (const ev of adminEditModal.group.events) await deleteDoc(doc(db, 'events', ev.id));
+                    setAdminEditModal({ ...adminEditModal, isOpen: false });
+                  })}
+                  className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl font-bold flex items-center gap-1"
+                >
+                  <Trash2 size={15} /> 刪除
+                </button>
               )}
               <button type="button" onClick={() => setAdminEditModal({ ...adminEditModal, isOpen: false })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">{isAdmin ? '儲存變更' : (adminEditModal.isSubstitute ? '送出代課申請' : '送出修改申請')}</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">
+                {isAdmin ? '儲存變更' : (adminEditModal.isSubstitute ? '送出代課申請' : '送出修改申請')}
+              </button>
             </div>
           </form>
         </div>
@@ -6479,15 +7673,15 @@ export default function App() {
           <form
             onSubmit={async e => {
               e.preventDefault();
-              const cleanName = adminAccountModal.name.trim();
-              const cleanUser = adminAccountModal.username.trim();
-              const cleanPwd = adminAccountModal.password.trim();
+              const cleanName = String(adminAccountModal.name || '').trim();
+              const cleanUser = String(adminAccountModal.username || '').trim();
+              const cleanPwd = String(adminAccountModal.password || '').trim();
               if (!cleanName || !cleanUser || !cleanPwd) return showAlert('管理員名稱、帳號與密碼皆不可為空白。');
               const target = adminAccountModal.admin;
               const isTargetSuper = Boolean(target.isSuper) || String(target.id) === 'admin_1' || String(target.username) === 'pp';
               const nextPerms = isTargetSuper ? ALL_ADMIN_PERMISSION_KEYS : (Array.isArray(adminAccountModal.permissions) ? adminAccountModal.permissions : []);
-              if (!isTargetSuper && !nextPerms.length) return showAlert('請至少勾選一項開放的功能權限！');
-              if (admins.some(a => String(a.id) !== String(target.id) && String(a.username) === cleanUser)) return showAlert(`帳號「${cleanUser}」已被使用。`);
+              if (!isTargetSuper && nextPerms.length === 0) return showAlert('請至少勾選一項開放的功能權限！');
+              if (admins.some(a => String(a.id) !== String(target.id) && String(a.username) === cleanUser)) return showAlert(`登入帳號「${cleanUser}」已被其他管理員使用，請更換帳號。`);
               await setDoc(doc(db, 'admins', String(target.id)), { ...target, name: cleanName, username: cleanUser, password: cleanPwd, isSuper: isTargetSuper, permissions: nextPerms });
               if (String(currentUser?.id || '') === String(target.id)) setCurrentUser(prev => prev ? { ...prev, name: cleanName } : prev);
               setAdminAccountModal({ isOpen: false, admin: null, name: '', username: '', password: '', permissions: ALL_ADMIN_PERMISSION_KEYS });
@@ -6502,33 +7696,48 @@ export default function App() {
               </h3>
               <button type="button" onClick={() => setAdminAccountModal({ isOpen: false, admin: null, name: '', username: '', password: '', permissions: ALL_ADMIN_PERMISSION_KEYS })} className="text-slate-400"><XCircle size={20} /></button>
             </div>
-            <input required value={adminAccountModal.name} onChange={e => setAdminAccountModal({ ...adminAccountModal, name: e.target.value })} placeholder="顯示名稱" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
-            <input required value={adminAccountModal.username} onChange={e => setAdminAccountModal({ ...adminAccountModal, username: e.target.value })} placeholder="登入帳號" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
-            <input required value={adminAccountModal.password} onChange={e => setAdminAccountModal({ ...adminAccountModal, password: e.target.value })} placeholder="登入密碼" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
-            {!(Boolean(adminAccountModal.admin.isSuper) || String(adminAccountModal.admin.id) === 'admin_1' || String(adminAccountModal.admin.username) === 'pp') && (
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
-                <div className="font-bold text-slate-700">開放給此管理員的功能分頁：</div>
-                {ADMIN_PERMISSION_MODULES.map(mod => (
-                  <label key={mod.key} className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={(adminAccountModal.permissions || []).includes(mod.key)}
-                      onChange={e => setAdminAccountModal({
-                        ...adminAccountModal,
-                        permissions: e.target.checked
-                          ? Array.from(new Set([...(adminAccountModal.permissions || []), mod.key]))
-                          : (adminAccountModal.permissions || []).filter(k => k !== mod.key)
-                      })}
-                      className="accent-indigo-600"
-                    />
-                    <span>{mod.label}</span>
-                  </label>
-                ))}
+
+            <div className="space-y-3">
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">管理員顯示名稱 *</label>
+                <input required value={adminAccountModal.name} onChange={e => setAdminAccountModal({ ...adminAccountModal, name: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
               </div>
-            )}
-            <div className="flex gap-2">
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">登入帳號 *</label>
+                <input required value={adminAccountModal.username} onChange={e => setAdminAccountModal({ ...adminAccountModal, username: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">登入密碼 *</label>
+                <input required value={adminAccountModal.password} onChange={e => setAdminAccountModal({ ...adminAccountModal, password: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
+              </div>
+              {!(Boolean(adminAccountModal.admin.isSuper) || String(adminAccountModal.admin.id) === 'admin_1' || String(adminAccountModal.admin.username) === 'pp') && (
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                  <div className="font-bold text-slate-700">開放給此管理員的功能分頁：</div>
+                  <div className="space-y-1.5">
+                    {ADMIN_PERMISSION_MODULES.map(mod => (
+                      <label key={mod.key} className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={(adminAccountModal.permissions || []).includes(mod.key)}
+                          onChange={e => setAdminAccountModal({
+                            ...adminAccountModal,
+                            permissions: e.target.checked
+                              ? Array.from(new Set([...(adminAccountModal.permissions || []), mod.key]))
+                              : (adminAccountModal.permissions || []).filter(k => k !== mod.key)
+                          })}
+                          className="accent-indigo-600"
+                        />
+                        <span>{mod.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1">
               <button type="button" onClick={() => setAdminAccountModal({ isOpen: false, admin: null, name: '', username: '', password: '', permissions: ALL_ADMIN_PERMISSION_KEYS })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">儲存設定</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">儲存設定</button>
             </div>
           </form>
         </div>
@@ -6541,27 +7750,38 @@ export default function App() {
             onSubmit={async e => {
               e.preventDefault();
               const activeItems = (onlineTermModal.items || []).filter(item => !item.skip && item.teacherId && item.dateStr);
-              if (!activeItems.length) return showAlert('目前沒有可排入的堂次。');
+              if (activeItems.length === 0) return showAlert('目前沒有可排入的堂次（請確認至少指派一位老師且未全部略過）。');
               const termBatchId = `batch_online_${Date.now()}`;
               const now = Date.now();
               const toCreate = [];
               let overlapCount = 0;
+
               for (let idx = 0; idx < activeItems.length; idx++) {
                 const item = activeItems[idx];
                 const { sMins, eMins, indices } = timeToSlotRange(item.startTime, item.endTime);
-                if (sMins >= eMins || !indices.length) continue;
+                if (sMins >= eMins || indices.length === 0) continue;
                 if (events.some(ev => String(ev.teacherId) === String(item.teacherId) && ev.date === item.dateStr && (ev.slotIndices || []).some(slot => indices.includes(slot)))) {
                   overlapCount++;
                   continue;
                 }
                 toCreate.push({
                   id: `ev_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-                  batchId: termBatchId, teacherId: String(item.teacherId), date: item.dateStr, slotIndices: indices,
-                  reason: String(onlineTermModal.courseName || '線上運動課').trim(), type: 'course', status: 'approved',
-                  note: '整期線上課自動排入', createdBy: `管理員：${currentUser?.name || ''}`, createdAt: now, updatedAt: now, archived: false
+                  batchId: termBatchId,
+                  teacherId: String(item.teacherId),
+                  date: item.dateStr,
+                  slotIndices: indices,
+                  reason: String(onlineTermModal.courseName || '線上運動課').trim(),
+                  type: 'course',
+                  status: 'approved',
+                  note: '整期線上課自動排入',
+                  createdBy: `管理員：${currentUser?.name || ''}`,
+                  createdAt: now,
+                  updatedAt: now,
+                  archived: false
                 });
               }
-              if (!toCreate.length) return showAlert('無法排入課程（可能皆有衝堂）。');
+
+              if (toCreate.length === 0) return showAlert('無法排入課程（可能皆有衝堂或時間設定不正確）。');
               for (const ev of toCreate) await setDoc(doc(db, 'events', ev.id), ev);
               setOnlineTermModal({ ...onlineTermModal, isOpen: false });
               showAlert(`已成功排入整期線上課共 ${toCreate.length} 堂${overlapCount ? `（另略過 ${overlapCount} 筆衝堂）` : ''}！`);
@@ -6571,64 +7791,199 @@ export default function App() {
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-black text-slate-900">⚡ 一鍵排入整期線上課（週一～週六每日獨立時段）</h3>
-                <p className="text-[11px] text-slate-400">可為週一～週六各自設定老師與時段，下方逐堂微調</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">可為週一～週六各自設定不同時間與老師，下方即時列出所有日期讓您逐堂微調！</p>
               </div>
-              <button type="button" onClick={() => setOnlineTermModal({ ...onlineTermModal, isOpen: false })} className="text-slate-400"><XCircle size={20} /></button>
+              <button type="button" onClick={() => setOnlineTermModal({ ...onlineTermModal, isOpen: false })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input required value={onlineTermModal.courseName} onChange={e => setOnlineTermModal({ ...onlineTermModal, courseName: e.target.value })} placeholder="課程名稱（需含線上）" className="p-2.5 border border-slate-200 rounded-xl font-bold" />
-              <input type="number" min="1" max="120" required value={onlineTermModal.totalSessions} onChange={e => { const nt = e.target.value; setOnlineTermModal({ ...onlineTermModal, totalSessions: nt, items: generateOnlineTermItems(onlineTermModal.startDate, nt, onlineTermModal.daySchedules, onlineTermModal.skipHolidays, getHolidayName) }); }} className="p-2.5 border border-slate-200 rounded-xl font-black text-indigo-700" />
-              <input type="date" required value={onlineTermModal.startDate} onChange={e => { const nd = e.target.value; setOnlineTermModal({ ...onlineTermModal, startDate: nd, items: generateOnlineTermItems(nd, onlineTermModal.totalSessions, onlineTermModal.daySchedules, onlineTermModal.skipHolidays, getHolidayName) }); }} className="p-2.5 border border-slate-200 rounded-xl" />
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">課程名稱（需含「線上」字樣）</label>
+                <input required value={onlineTermModal.courseName} onChange={e => setOnlineTermModal({ ...onlineTermModal, courseName: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">一期總堂數（堂）</label>
+                <input
+                  type="number" min="1" max="120" required value={onlineTermModal.totalSessions}
+                  onChange={e => {
+                    const nextTotal = e.target.value;
+                    setOnlineTermModal({ ...onlineTermModal, totalSessions: nextTotal, items: generateOnlineTermItems(onlineTermModal.startDate, nextTotal, onlineTermModal.daySchedules, onlineTermModal.skipHolidays, getHolidayName) });
+                  }}
+                  className="w-full p-2.5 border border-slate-200 rounded-xl font-black text-indigo-700"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">開始日期</label>
+                <input
+                  type="date" required value={onlineTermModal.startDate}
+                  onChange={e => {
+                    const nextDate = e.target.value;
+                    setOnlineTermModal({ ...onlineTermModal, startDate: nextDate, items: generateOnlineTermItems(nextDate, onlineTermModal.totalSessions, onlineTermModal.daySchedules, onlineTermModal.skipHolidays, getHolidayName) });
+                  }}
+                  className="w-full p-2.5 border border-slate-200 rounded-xl"
+                />
+              </div>
             </div>
+
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <span className="font-bold text-slate-800">每週一～週六預設老師與上課時段（週日自動不排課）</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500">快速套用：</span>
+                  <select
+                    value={onlineTermModal.defaultStartTime}
+                    onChange={e => {
+                      const nextS = e.target.value;
+                      const validEnds = getAvailableEndTimes(nextS);
+                      setOnlineTermModal({ ...onlineTermModal, defaultStartTime: nextS, defaultEndTime: validEnds.includes(onlineTermModal.defaultEndTime) ? onlineTermModal.defaultEndTime : (validEnds[1] || validEnds[0] || '10:00') });
+                    }}
+                    className="p-1 border border-slate-200 rounded-lg bg-white"
+                  >
+                    {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <span>~</span>
+                  <select value={onlineTermModal.defaultEndTime} onChange={e => setOnlineTermModal({ ...onlineTermModal, defaultEndTime: e.target.value })} className="p-1 border border-slate-200 rounded-lg bg-white">
+                    {getAvailableEndTimes(onlineTermModal.defaultStartTime).map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextScheds = { ...onlineTermModal.daySchedules };
+                      ONLINE_WEEKDAYS.forEach(dow => {
+                        nextScheds[dow] = { ...(nextScheds[dow] || { teacherId: '' }), startTime: onlineTermModal.defaultStartTime, endTime: onlineTermModal.defaultEndTime };
+                      });
+                      setOnlineTermModal({ ...onlineTermModal, daySchedules: nextScheds, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, nextScheds, onlineTermModal.skipHolidays, getHolidayName) });
+                    }}
+                    className="px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded-lg font-bold"
+                  >
+                    套用全部
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {[1, 2, 3, 4, 5, 6].map(dow => {
+                {ONLINE_WEEKDAYS.map(dow => {
                   const cfg = onlineTermModal.daySchedules?.[dow] || { teacherId: '', startTime: '09:00', endTime: '10:00' };
                   return (
                     <div key={dow} className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
                       <div className="flex justify-between items-center">
                         <span className="font-bold text-indigo-700">每週{DAY_LABELS[dow]}</span>
-                        <select value={cfg.teacherId || ''} onChange={e => { const ns = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, teacherId: e.target.value } }; setOnlineTermModal({ ...onlineTermModal, daySchedules: ns, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, ns, onlineTermModal.skipHolidays, getHolidayName) }); }} className="p-1 border border-slate-200 rounded-lg bg-slate-50 max-w-[120px]">
+                        <select
+                          value={cfg.teacherId || ''}
+                          onChange={e => {
+                            const nextScheds = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, teacherId: e.target.value } };
+                            setOnlineTermModal({ ...onlineTermModal, daySchedules: nextScheds, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, nextScheds, onlineTermModal.skipHolidays, getHolidayName) });
+                          }}
+                          className="p-1 border border-slate-200 rounded-lg font-semibold bg-slate-50 max-w-[120px]"
+                        >
                           <option value="">（不排課）</option>
                           {teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </div>
                       <div className="flex items-center gap-1">
-                        <select disabled={!cfg.teacherId} value={cfg.startTime} onChange={e => { const nS = e.target.value; const ve = getAvailableEndTimes(nS); const ns = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, startTime: nS, endTime: ve.includes(cfg.endTime) ? cfg.endTime : (ve[1] || ve[0] || '10:00') } }; setOnlineTermModal({ ...onlineTermModal, daySchedules: ns, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, ns, onlineTermModal.skipHolidays, getHolidayName) }); }} className="flex-1 p-1 border border-slate-200 rounded-lg bg-slate-50 disabled:opacity-40">{TIMES.map(t => <option key={t} value={t}>{t}</option>)}</select>
-                        <span>~</span>
-                        <select disabled={!cfg.teacherId} value={cfg.endTime} onChange={e => { const ns = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, endTime: e.target.value } }; setOnlineTermModal({ ...onlineTermModal, daySchedules: ns, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, ns, onlineTermModal.skipHolidays, getHolidayName) }); }} className="flex-1 p-1 border border-slate-200 rounded-lg bg-slate-50 disabled:opacity-40">{getAvailableEndTimes(cfg.startTime).map(t => <option key={t} value={t}>{t}</option>)}</select>
+                        <select
+                          disabled={!cfg.teacherId} value={cfg.startTime}
+                          onChange={e => {
+                            const nextS = e.target.value;
+                            const validEnds = getAvailableEndTimes(nextS);
+                            const nextScheds = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, startTime: nextS, endTime: validEnds.includes(cfg.endTime) ? cfg.endTime : (validEnds[1] || validEnds[0] || '10:00') } };
+                            setOnlineTermModal({ ...onlineTermModal, daySchedules: nextScheds, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, nextScheds, onlineTermModal.skipHolidays, getHolidayName) });
+                          }}
+                          className="flex-1 p-1 border border-slate-200 rounded-lg bg-slate-50 disabled:opacity-40"
+                        >
+                          {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <span className="text-slate-400">~</span>
+                        <select
+                          disabled={!cfg.teacherId} value={cfg.endTime}
+                          onChange={e => {
+                            const nextScheds = { ...onlineTermModal.daySchedules, [dow]: { ...cfg, endTime: e.target.value } };
+                            setOnlineTermModal({ ...onlineTermModal, daySchedules: nextScheds, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, nextScheds, onlineTermModal.skipHolidays, getHolidayName) });
+                          }}
+                          className="flex-1 p-1 border border-slate-200 rounded-lg bg-slate-50 disabled:opacity-40"
+                        >
+                          {getAvailableEndTimes(cfg.startTime).map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
                       </div>
                     </div>
                   );
                 })}
               </div>
-              <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={Boolean(onlineTermModal.skipHolidays)} onChange={e => { const sk = e.target.checked; setOnlineTermModal({ ...onlineTermModal, skipHolidays: sk, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, onlineTermModal.daySchedules, sk, getHolidayName) }); }} className="accent-indigo-600" />
+
+              <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer pt-1">
+                <input
+                  type="checkbox" checked={Boolean(onlineTermModal.skipHolidays)}
+                  onChange={e => {
+                    const nextSkip = e.target.checked;
+                    setOnlineTermModal({ ...onlineTermModal, skipHolidays: nextSkip, items: generateOnlineTermItems(onlineTermModal.startDate, onlineTermModal.totalSessions, onlineTermModal.daySchedules, nextSkip, getHolidayName) });
+                  }}
+                  className="accent-indigo-600"
+                />
                 自動跳過國定假日與自訂假日
               </label>
             </div>
-            <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
-              {(onlineTermModal.items || []).map((item, idx) => (
-                <div key={item.key} className={`p-2 rounded-xl border flex flex-wrap items-center gap-2 ${item.skip ? 'bg-rose-50/70 border-rose-200 opacity-65' : 'bg-slate-50 border-slate-200'}`}>
-                  <span className="font-black text-slate-400 w-6 text-center">#{idx + 1}</span>
-                  <input type="date" value={item.dateStr} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], dateStr: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white" />
-                  <select value={item.teacherId} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], teacherId: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white font-bold">{teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-                  <select value={item.startTime} onChange={e => { const next = [...onlineTermModal.items]; const ns = e.target.value; const ve = getAvailableEndTimes(ns); next[idx] = { ...next[idx], startTime: ns, endTime: ve.includes(item.endTime) ? item.endTime : (ve[0] || '21:00') }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white">{TIMES.map(t => <option key={t} value={t}>{t}</option>)}</select>
-                  <span>~</span>
-                  <select value={item.endTime} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], endTime: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white">{getAvailableEndTimes(item.startTime).map(t => <option key={t} value={t}>{t}</option>)}</select>
-                  <label className="ml-auto flex items-center gap-1 font-bold text-rose-600 cursor-pointer"><input type="checkbox" checked={Boolean(item.skip)} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], skip: e.target.checked }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="accent-rose-600" />略過</label>
-                </div>
-              ))}
+
+            <div className="bg-white p-4 rounded-xl border border-indigo-200 space-y-2.5">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <span className="font-bold text-slate-900">
+                  📋 共 {(onlineTermModal.items || []).length} 堂（將排入 {(onlineTermModal.items || []).filter(i => !i.skip).length} 堂，已略過 {(onlineTermModal.items || []).filter(i => i.skip).length} 堂）
+                </span>
+                <span className="text-[11px] text-indigo-600 font-semibold">可直接微調任一堂的日期、老師或時段</span>
+              </div>
+              <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                {(onlineTermModal.items || []).length === 0 ? (
+                  <div className="p-6 text-center text-slate-400 border border-dashed border-slate-200 rounded-xl">請先於上方指派至少一天的預設老師</div>
+                ) : (onlineTermModal.items || []).map((item, idx) => {
+                  const dObj = parseLocalDate(item.dateStr);
+                  const dowLabel = isNaN(dObj.getTime()) ? '-' : DAY_LABELS[dObj.getDay()];
+                  const hol = getHolidayName(item.dateStr);
+                  return (
+                    <div key={item.key} className={`p-2 rounded-xl border flex flex-wrap items-center gap-2 ${item.skip ? 'bg-rose-50/70 border-rose-200 opacity-65' : 'bg-slate-50/80 border-slate-200'}`}>
+                      <span className="font-black text-slate-400 w-6 text-center">#{idx + 1}</span>
+                      <input type="date" value={item.dateStr} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], dateStr: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white font-semibold" />
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">週{dowLabel}</span>
+                      {hol && <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[10px]">{hol}</span>}
+                      <select value={item.teacherId} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], teacherId: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-slate-800">
+                        {teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                      <div className="flex items-center gap-1">
+                        <select
+                          value={item.startTime}
+                          onChange={e => {
+                            const nextS = e.target.value;
+                            const validEnds = getAvailableEndTimes(nextS);
+                            const next = [...onlineTermModal.items];
+                            next[idx] = { ...next[idx], startTime: nextS, endTime: validEnds.includes(item.endTime) ? item.endTime : (validEnds[0] || '21:00') };
+                            setOnlineTermModal({ ...onlineTermModal, items: next });
+                          }}
+                          className="p-1.5 border border-slate-200 rounded-lg bg-white"
+                        >
+                          {TIMES.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <span className="text-slate-400">~</span>
+                        <select value={item.endTime} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], endTime: e.target.value }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="p-1.5 border border-slate-200 rounded-lg bg-white">
+                          {getAvailableEndTimes(item.startTime).map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </div>
+                      <label className="ml-auto flex items-center gap-1 font-bold text-rose-600 cursor-pointer shrink-0">
+                        <input type="checkbox" checked={Boolean(item.skip)} onChange={e => { const next = [...onlineTermModal.items]; next[idx] = { ...next[idx], skip: e.target.checked }; setOnlineTermModal({ ...onlineTermModal, items: next }); }} className="accent-rose-600" />
+                        略過
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setOnlineTermModal({ ...onlineTermModal, isOpen: false })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">確認排入月曆（{(onlineTermModal.items || []).filter(i => !i.skip).length} 堂）</button>
+
+            <div className="flex gap-2 pt-2">
+              <button type="button" onClick={() => setOnlineTermModal({ ...onlineTermModal, isOpen: false })} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-600">取消</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">確認排入月曆（{(onlineTermModal.items || []).filter(i => !i.skip).length} 堂）</button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Modal 13: 編輯講師資料與 LINE 綁定管理 */}
+      {/* Modal 13: 編輯講師資料、密碼與 LINE 綁定管理 */}
       {teacherEditModal.isOpen && teacherEditModal.teacher && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[132] p-4 backdrop-blur-sm">
           <form
@@ -6637,7 +7992,9 @@ export default function App() {
               if (!teacherEditModal.name.trim()) return showAlert('請輸入講師姓名。');
               const t = teacherEditModal.teacher;
               await setDoc(doc(db, 'teachers', String(t.id)), {
-                ...t, name: teacherEditModal.name.trim(), email: teacherEditModal.email.trim(),
+                ...t,
+                name: teacherEditModal.name.trim(),
+                email: teacherEditModal.email.trim(),
                 defaultRate: Number(teacherEditModal.defaultRate) || 800,
                 passcode: String(teacherEditModal.passcode || '').trim() || '0000',
                 lineUserId: String(teacherEditModal.lineUserId || '').trim()
@@ -6649,26 +8006,46 @@ export default function App() {
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">編輯講師資料</h3>
-              <button type="button" onClick={() => setTeacherEditModal({ isOpen: false, teacher: null, name: '', email: '', defaultRate: 800, passcode: '', lineUserId: '' })} className="text-slate-400"><XCircle size={20} /></button>
+              <button type="button" onClick={() => setTeacherEditModal({ isOpen: false, teacher: null, name: '', email: '', defaultRate: 800, passcode: '', lineUserId: '' })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
-            <input required value={teacherEditModal.name} onChange={e => setTeacherEditModal({ ...teacherEditModal, name: e.target.value })} placeholder="講師姓名" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
-            <input type="email" value={teacherEditModal.email} onChange={e => setTeacherEditModal({ ...teacherEditModal, email: e.target.value })} placeholder="Email 信箱" className="w-full p-2.5 border border-slate-200 rounded-xl" />
-            <div className="grid grid-cols-2 gap-2">
-              {canViewSalary && <input type="number" required value={teacherEditModal.defaultRate} onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })} placeholder="預設時薪" className="p-2.5 border border-slate-200 rounded-xl font-bold" />}
-              <input value={teacherEditModal.passcode} onChange={e => setTeacherEditModal({ ...teacherEditModal, passcode: e.target.value })} placeholder="身分證後四碼" className="p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
-            </div>
-            <div className="space-y-1.5">
-              <label className="font-semibold text-slate-600 block">LINE userId（綁定後自動帶入）</label>
-              <div className="flex gap-1.5">
-                <input value={teacherEditModal.lineUserId || ''} onChange={e => setTeacherEditModal({ ...teacherEditModal, lineUserId: e.target.value })} placeholder="尚未綁定" className="flex-1 p-2.5 border border-slate-200 rounded-xl font-mono text-[11px]" />
-                {teacherEditModal.lineUserId && (
-                  <button type="button" onClick={() => setTeacherEditModal({ ...teacherEditModal, lineUserId: '' })} className="px-2.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl font-bold shrink-0">解除</button>
+
+            <div className="space-y-3">
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">講師姓名 *</label>
+                <input required value={teacherEditModal.name} onChange={e => setTeacherEditModal({ ...teacherEditModal, name: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">Email 信箱</label>
+                <input type="email" value={teacherEditModal.email} onChange={e => setTeacherEditModal({ ...teacherEditModal, email: e.target.value })} placeholder="example@email.com" className="w-full p-2.5 border border-slate-200 rounded-xl" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {canViewSalary && (
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">預設時薪 ($)</label>
+                    <input type="number" required value={teacherEditModal.defaultRate} onChange={e => setTeacherEditModal({ ...teacherEditModal, defaultRate: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+                  </div>
                 )}
+                <div className={canViewSalary ? '' : 'col-span-2'}>
+                  <label className="font-semibold text-slate-600 block mb-1">登入密碼 (預設 0000)</label>
+                  <input value={teacherEditModal.passcode} onChange={e => setTeacherEditModal({ ...teacherEditModal, passcode: e.target.value })} placeholder="身分證後四碼" className="w-full p-2.5 border border-slate-200 rounded-xl font-mono font-bold" />
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="flex justify-between items-center">
+                  <label className="font-semibold text-slate-600">LINE userId（綁定識別碼）</label>
+                  {String(teacherEditModal.lineUserId || '').trim() && (
+                    <button type="button" onClick={() => setTeacherEditModal({ ...teacherEditModal, lineUserId: '' })} className="text-[11px] font-bold text-rose-600 hover:underline">
+                      解除綁定
+                    </button>
+                  )}
+                </div>
+                <input value={teacherEditModal.lineUserId || ''} onChange={e => setTeacherEditModal({ ...teacherEditModal, lineUserId: e.target.value })} placeholder="老師傳「綁定 姓名」後會自動填入" className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]" />
               </div>
             </div>
+
             <div className="flex gap-2 pt-1">
               <button type="button" onClick={() => setTeacherEditModal({ isOpen: false, teacher: null, name: '', email: '', defaultRate: 800, passcode: '', lineUserId: '' })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">儲存變更</button>
+              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">儲存變更</button>
             </div>
           </form>
         </div>
@@ -6680,23 +8057,34 @@ export default function App() {
           <form
             onSubmit={async e => {
               e.preventDefault();
-              if (!teacherNoteModal.note.trim()) return showAlert('請輸入您的疑問或說明。');
-              const tm = teacherNoteModal.month || selectedPayrollMonth;
-              const cid = `conf_${tm}_${currentUser.name}`;
-              await setDoc(doc(db, 'payroll_confirmations', cid), { id: cid, month: tm, payeeName: currentUser.name, teacherId: String(currentUser.teacherId || ''), status: 'issue', note: teacherNoteModal.note.trim(), confirmedAt: Date.now() });
+              if (!teacherNoteModal.note.trim()) return showAlert('請輸入您的疑問或需修正的項目說明。');
+              const targetMonth = teacherNoteModal.month || selectedPayrollMonth;
+              const confId = `conf_${targetMonth}_${currentUser.name}`;
+              await setDoc(doc(db, 'payroll_confirmations', confId), {
+                id: confId,
+                month: targetMonth,
+                payeeName: currentUser.name,
+                teacherId: String(currentUser.teacherId || ''),
+                status: 'issue',
+                note: teacherNoteModal.note.trim(),
+                confirmedAt: Date.now()
+              });
               setTeacherNoteModal({ isOpen: false, month: '', note: '' });
-              showAlert('已將您的疑問回報給管理員！');
+              showAlert('已將您的疑問回報給管理員，管理員確認後將為您調整！');
             }}
             className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
           >
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">回報薪資明細疑問</h3>
-              <button type="button" onClick={() => setTeacherNoteModal({ isOpen: false, month: '', note: '' })} className="text-slate-400"><XCircle size={20} /></button>
+              <button type="button" onClick={() => setTeacherNoteModal({ isOpen: false, month: '', note: '' })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
             </div>
-            <textarea required rows={4} value={teacherNoteModal.note} onChange={e => setTeacherNoteModal({ ...teacherNoteModal, note: e.target.value })} placeholder="例如：12/10 大安班實際上課為 2 小時..." className="w-full p-3 border border-slate-200 rounded-xl" />
+            <div>
+              <label className="font-semibold text-slate-600 block mb-1">請說明有疑問的日期、課程或金額 *</label>
+              <textarea required rows={4} value={teacherNoteModal.note} onChange={e => setTeacherNoteModal({ ...teacherNoteModal, note: e.target.value })} placeholder="例如：12/10 永春班實際上課為 2 小時，目前顯示 1.5 小時..." className="w-full p-3 border border-slate-200 rounded-xl outline-none focus:border-indigo-500" />
+            </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setTeacherNoteModal({ isOpen: false, month: '', note: '' })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-rose-600 text-white rounded-xl font-bold">送出疑問回報</button>
+              <button type="submit" className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold">送出疑問回報</button>
             </div>
           </form>
         </div>
@@ -6713,24 +8101,44 @@ export default function App() {
           const title = String(r.description || '').split('(')[0].split('｜')[0].trim();
           return title === cName || title.startsWith(`${cName}-`) || (normBase.length >= 2 && normalizeCourseKey(title).startsWith(normBase));
         }).length;
+
         return (
           <div className="fixed inset-0 flex items-center justify-center bg-slate-900/60 z-[150] p-4 backdrop-blur-sm">
             <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 p-6 space-y-4 text-xs">
               <div className="flex justify-between items-start border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
                   <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0"><Trash2 size={16} /></span>
-                  <div><h3 className="text-base font-black text-slate-900">刪除開課專案</h3><p className="text-[11px] text-slate-500">「{cName}」</p></div>
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">刪除開課專案</h3>
+                    <p className="text-[11px] text-slate-500">「{cName}」</p>
+                  </div>
                 </div>
-                <button type="button" onClick={() => setDeleteCourseModal({ isOpen: false, course: null, deleteEvents: true, deletePayroll: true })} className="text-slate-400"><XCircle size={20} /></button>
+                <button type="button" onClick={() => setDeleteCourseModal({ isOpen: false, course: null, deleteEvents: true, deletePayroll: true })} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
               </div>
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/50 cursor-pointer">
-                <input type="checkbox" checked={Boolean(deleteCourseModal.deleteEvents)} onChange={e => setDeleteCourseModal(p => ({ ...p, deleteEvents: e.target.checked }))} className="accent-rose-600 mt-0.5" />
-                <div><div className="font-bold text-slate-900">同步刪除課表排程（共 {linkedEvCount} 堂）</div><div className="text-[11px] text-slate-500">含該專案底下所有分班堂次。</div></div>
-              </label>
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/50 cursor-pointer">
-                <input type="checkbox" checked={Boolean(deleteCourseModal.deletePayroll)} onChange={e => setDeleteCourseModal(p => ({ ...p, deletePayroll: e.target.checked }))} className="accent-rose-600 mt-0.5" />
-                <div><div className="font-bold text-slate-900">同步移除薪資教課明細（共 {linkedPrCount} 筆）</div><div className="text-[11px] text-slate-500">移除後自動重算階梯 Bonus。</div></div>
-              </label>
+
+              <div className="space-y-2.5">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/50 cursor-pointer">
+                  <input type="checkbox" checked={Boolean(deleteCourseModal.deleteEvents)} onChange={e => setDeleteCourseModal(prev => ({ ...prev, deleteEvents: e.target.checked }))} className="accent-rose-600 mt-0.5 w-4 h-4 shrink-0" />
+                  <div>
+                    <div className="font-bold text-slate-900">同步刪除課表中所有相關排程（共 {linkedEvCount} 堂）</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">週課表與月曆上的課程將一併移除，包含所有分班。</div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/50 cursor-pointer">
+                  <input type="checkbox" checked={Boolean(deleteCourseModal.deletePayroll)} onChange={e => setDeleteCourseModal(prev => ({ ...prev, deletePayroll: e.target.checked }))} className="accent-rose-600 mt-0.5 w-4 h-4 shrink-0" />
+                  <div>
+                    <div className="font-bold text-slate-900">同步移除薪資總表中的相關教課明細（共 {linkedPrCount} 筆）</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">將移除已產生的教課薪資紀錄並自動重算該月階梯 Bonus。</div>
+                  </div>
+                </label>
+
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-medium flex items-start gap-2">
+                  <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                  <span>若此專案是<strong>已正常結案</strong>且需保留課表與薪資紀錄，請點下方「改為封存」即可！</span>
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-2 pt-1">
                 {!c.archived && (
                   <button
@@ -6738,134 +8146,249 @@ export default function App() {
                     onClick={async () => {
                       await setDoc(doc(db, 'courses', c.id), { ...c, archived: true });
                       if (selectedCourseDetail?.id === c.id) setSelectedCourseDetail(null);
-                      if (courseModal.isOpen && courseModal.id === c.id) setCourseModal(p => ({ ...p, isOpen: false }));
+                      if (courseModal.isOpen && courseModal.id === c.id) setCourseModal(prev => ({ ...prev, isOpen: false }));
                       setDeleteCourseModal({ isOpen: false, course: null, deleteEvents: true, deletePayroll: true });
-                      showAlert(`已將「${cName}」封存。`);
+                      showAlert(`已將「${cName}」封存（歷史課表與薪資皆完整保留）。`);
                     }}
-                    className="px-3 py-2.5 bg-amber-100 text-amber-900 rounded-xl font-bold flex items-center gap-1"
+                    className="px-3 py-2.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl font-bold flex items-center gap-1"
                   >
                     <Archive size={14} /> 改為封存
                   </button>
                 )}
-                <button type="button" onClick={() => setDeleteCourseModal({ isOpen: false, course: null, deleteEvents: true, deletePayroll: true })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-                <button type="button" onClick={handleConfirmDeleteCourse} className="flex-1 py-2.5 bg-rose-600 text-white rounded-xl font-bold">確認刪除</button>
+                <button type="button" onClick={() => setDeleteCourseModal({ isOpen: false, course: null, deleteEvents: true, deletePayroll: true })} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold">取消</button>
+                <button type="button" onClick={handleConfirmDeleteCourse} className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold">確認刪除</button>
               </div>
             </div>
           </div>
         );
       })()}
 
-      {/* Modal 16: LINE 通知泡泡單堂器材 / 對外時間 / 主題編輯（儲存後自動更新貼心攜帶） */}
-      {notifyEventEditModal.isOpen && notifyEventEditModal.event && (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[155] p-4 backdrop-blur-sm">
-          <form
-            onSubmit={async e => {
-              e.preventDefault();
-              const ev = notifyEventEditModal.event;
-              const extraTokens = String(notifyEventEditModal.extraEquip || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
-              const curClean = (notifyEventEditModal.equipments || []).filter(x => extraTokens.length > 0 ? x !== '無須器材' : true);
-              const mergedEquips = Array.from(new Set([...curClean, ...extraTokens]));
-              const newGlobals = extraTokens.filter(eq => !(lineConfig.equipments || []).includes(eq));
-              if (newGlobals.length > 0) await saveLineConfig({ ...lineConfig, equipments: [...(lineConfig.equipments || []), ...newGlobals] });
-              await setDoc(doc(db, 'events', ev.id), {
-                ...ev,
-                displayTime: String(notifyEventEditModal.displayTime || '').trim(),
-                courseTopic: String(notifyEventEditModal.courseTopic || '').trim(),
-                equipments: mergedEquips,
-                note: String(notifyEventEditModal.note || '').trim(),
-                updatedAt: Date.now()
-              });
-              setNotifyCustomTexts(prev => {
-                const next = { ...prev };
-                const prefix = `${ev.date}_`;
-                Object.keys(next).forEach(k => { if (k.startsWith(prefix)) delete next[k]; });
-                return next;
-              });
-              setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' });
-            }}
-            className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full space-y-4 border border-slate-200 text-xs"
-          >
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-black text-slate-900">編輯單堂通知器材與時間</h3>
-                <p className="text-[11px] text-slate-500">{notifyEventEditModal.event.date}｜{notifyEventEditModal.event.reason}</p>
-              </div>
-              <button type="button" onClick={() => setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' })} className="text-slate-400"><XCircle size={20} /></button>
-            </div>
+      {/* Modal 16: LINE 通知單堂器材 / 主題 / 對外時間編輯（支援「順便存為此老師的預設」） */}
+      {notifyEventEditModal.isOpen && notifyEventEditModal.event && (() => {
+        const ev = notifyEventEditModal.event;
+        const dow = parseLocalDate(ev.date).getDay();
+        const isOnlineEdit = Boolean(notifyEventEditModal.isOnline);
+        const canSaveAsDefault = isOnlineEdit || Boolean(notifyEventEditModal.courseId);
+        const defaultCheckboxLabel = isOnlineEdit
+          ? (dow === 0
+            ? `順便存為「${notifyEventEditModal.teacherName}」線上課通用模板`
+            : `順便存為「${notifyEventEditModal.teacherName}」每週${DAY_LABELS[dow]}線上課模板（以後每週自動帶入）`)
+          : `順便存為「${notifyEventEditModal.teacherName}」在「${notifyEventEditModal.courseName}」的專屬器材預設（不影響其他老師）`;
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">對外公告時間</label>
-                <input value={notifyEventEditModal.displayTime} onChange={e => setNotifyEventEditModal({ ...notifyEventEditModal, displayTime: e.target.value })} placeholder="例如：10:10–11:40" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-600 block mb-1">課程主題</label>
-                <input list="notify-topic-list" value={notifyEventEditModal.courseTopic} onChange={e => setNotifyEventEditModal({ ...notifyEventEditModal, courseTopic: e.target.value })} placeholder="例如：肌力平衡" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
-                <datalist id="notify-topic-list">{Object.keys(lineConfig.topicPromos || {}).map(k => <option key={k} value={k} />)}</datalist>
-              </div>
-            </div>
+        return (
+          <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[140] p-4 backdrop-blur-sm">
+            <form
+              onSubmit={async e => {
+                e.preventDefault();
+                const extraTokens = String(notifyEventEditModal.extraEquip || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+                const curList = Array.isArray(notifyEventEditModal.equipments) ? notifyEventEditModal.equipments : [];
+                const finalEquips = extraTokens.length > 0
+                  ? Array.from(new Set([...curList.filter(x => x !== '無須器材'), ...extraTokens]))
+                  : curList;
 
-            <div className="space-y-2">
-              <label className="font-semibold text-slate-600 block">準備器材（儲存後自動合併顯示於「🎒 貼心攜帶」）</label>
-              <div className="flex flex-wrap gap-1.5">
-                {Array.from(new Set([...(lineConfig.equipments || []), ...(notifyEventEditModal.equipments || [])])).map(eq => {
-                  const active = (notifyEventEditModal.equipments || []).includes(eq);
-                  return (
+                const cleanDisplayTime = normalizeDisplayTimeRange(notifyEventEditModal.displayTime);
+                const cleanTopic = String(notifyEventEditModal.courseTopic || '').trim();
+                const cleanPromo = String(notifyEventEditModal.coursePromo || '').trim();
+
+                await setDoc(doc(db, 'events', ev.id), {
+                  ...ev,
+                  displayTime: cleanDisplayTime,
+                  courseTopic: cleanTopic,
+                  coursePromo: cleanPromo,
+                  equipments: finalEquips,
+                  note: String(notifyEventEditModal.note || '').trim(),
+                  updatedAt: Date.now()
+                });
+
+                const nextGlobalEquips = extraTokens.length > 0
+                  ? Array.from(new Set([...(lineConfig.equipments || []), ...extraTokens]))
+                  : (lineConfig.equipments || []);
+                let nextLineCfg = extraTokens.length > 0 ? { ...lineConfig, equipments: nextGlobalEquips } : lineConfig;
+                let savedDefaultMsg = '';
+
+                if (notifyEventEditModal.saveAsDefault) {
+                  const tId = String(notifyEventEditModal.teacherId || ev.teacherId);
+                  if (isOnlineEdit) {
+                    if (dow === 0) {
+                      nextLineCfg = {
+                        ...nextLineCfg,
+                        onlineTeacherDefaults: {
+                          ...(nextLineCfg.onlineTeacherDefaults || {}),
+                          [tId]: {
+                            ...(nextLineCfg.onlineTeacherDefaults?.[tId] || {}),
+                            topic: cleanTopic,
+                            promo: cleanPromo,
+                            displayTime: cleanDisplayTime,
+                            equipments: finalEquips
+                          }
+                        }
+                      };
+                      savedDefaultMsg = `，並已更新「${notifyEventEditModal.teacherName}」線上課通用模板！`;
+                    } else {
+                      const wkKey = `${dow}_${tId}`;
+                      nextLineCfg = {
+                        ...nextLineCfg,
+                        onlineWeeklyRules: {
+                          ...(nextLineCfg.onlineWeeklyRules || {}),
+                          [wkKey]: {
+                            ...(nextLineCfg.onlineWeeklyRules?.[wkKey] || {}),
+                            topic: cleanTopic,
+                            promo: cleanPromo,
+                            displayTime: cleanDisplayTime,
+                            equipments: finalEquips
+                          }
+                        }
+                      };
+                      savedDefaultMsg = `，並已更新「${notifyEventEditModal.teacherName}」每週${DAY_LABELS[dow]}線上課模板！`;
+                    }
+                  } else if (notifyEventEditModal.courseId) {
+                    const ptKey = `${notifyEventEditModal.courseId}__${tId}`;
+                    nextLineCfg = {
+                      ...nextLineCfg,
+                      projectTeacherOverrides: {
+                        ...(nextLineCfg.projectTeacherOverrides || {}),
+                        [ptKey]: {
+                          ...(nextLineCfg.projectTeacherOverrides?.[ptKey] || {}),
+                          equipments: finalEquips
+                        }
+                      }
+                    };
+                    savedDefaultMsg = `，並已更新「${notifyEventEditModal.teacherName}」在此專案的專屬器材預設！`;
+                  }
+                }
+
+                if (extraTokens.length > 0 || notifyEventEditModal.saveAsDefault) {
+                  await saveLineConfig(nextLineCfg, { immediate: true });
+                }
+
+                setNotifyCustomTexts(prev => {
+                  const next = { ...prev };
+                  const prefix = `${ev.date}_`;
+                  Object.keys(next).forEach(k => { if (k.startsWith(prefix)) delete next[k]; });
+                  return next;
+                });
+
+                setNotifyEventEditModal(prev => ({ ...prev, isOpen: false, event: null, extraEquip: '', saveAsDefault: false }));
+                if (savedDefaultMsg) showAlert(`已儲存單堂設定${savedDefaultMsg}`);
+              }}
+              className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto space-y-4 border border-slate-200 text-xs"
+            >
+              <div className="flex justify-between items-start border-b border-slate-100 pb-3">
+                <div>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-black ${isOnlineEdit ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                    {isOnlineEdit ? '🎯 線上課單堂微調' : '🏫 實體課單堂微調'}
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 mt-1">{ev.reason}</h3>
+                  <p className="text-[11px] text-slate-500">{ev.date} (週{DAY_LABELS[dow]}) · {notifyEventEditModal.teacherName}</p>
+                </div>
+                <button type="button" onClick={() => setNotifyEventEditModal(prev => ({ ...prev, isOpen: false, event: null }))} className="text-slate-400 hover:text-slate-700"><XCircle size={20} /></button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">對外顯示時間（不影響薪資時數）</label>
+                  <input value={notifyEventEditModal.displayTime} onChange={e => setNotifyEventEditModal(p => ({ ...p, displayTime: e.target.value }))} placeholder="例如：19:30–20:20 或 10:10–11:40" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+                </div>
+
+                {isOnlineEdit && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="font-bold text-slate-600 block">本堂線上課主題</label>
+                      <input list="modal-online-topic-list" value={notifyEventEditModal.courseTopic} onChange={e => setNotifyEventEditModal(p => ({ ...p, courseTopic: e.target.value }))} placeholder="例如：肌力平衡、核心瑜珈" className="w-full p-2.5 border border-slate-200 rounded-xl font-bold" />
+                      <datalist id="modal-online-topic-list">
+                        {Object.keys(lineConfig.topicPromos || {}).map(k => <option key={k} value={k} />)}
+                      </datalist>
+                      {Object.keys(lineConfig.topicPromos || {}).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.keys(lineConfig.topicPromos || {}).map(tn => (
+                            <button
+                              key={tn}
+                              type="button"
+                              onClick={() => setNotifyEventEditModal(p => ({ ...p, courseTopic: tn }))}
+                              className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${notifyEventEditModal.courseTopic === tn ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}
+                            >
+                              {tn}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-600 block mb-1">本堂專屬宣傳句（留白自動依主題帶入）</label>
+                      <textarea rows={2} value={notifyEventEditModal.coursePromo} onChange={e => setNotifyEventEditModal(p => ({ ...p, coursePromo: e.target.value }))} placeholder={lineConfig.topicPromos?.[notifyEventEditModal.courseTopic] || '留白將自動套用模板或主題宣傳句'} className="w-full p-2.5 border border-slate-200 rounded-xl" />
+                    </div>
+                  </>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="font-bold text-slate-600 block">
+                    🎒 準備器材{!isOnlineEdit ? <span className="ml-1 font-normal text-slate-400">（自動去重合併進「貼心攜帶」）</span> : ''}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Array.from(new Set([...(lineConfig.equipments || []), ...(notifyEventEditModal.equipments || [])])).map(eq => {
+                      const cur = Array.isArray(notifyEventEditModal.equipments) ? notifyEventEditModal.equipments : [];
+                      const active = cur.includes(eq);
+                      return (
+                        <button
+                          key={eq}
+                          type="button"
+                          onClick={() => {
+                            const nextEq = eq === '無須器材'
+                              ? (active ? [] : ['無須器材'])
+                              : (active ? cur.filter(x => x !== eq && x !== '無須器材') : [...cur.filter(x => x !== '無須器材'), eq]);
+                            setNotifyEventEditModal(p => ({ ...p, equipments: nextEq }));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
+                        >
+                          {active ? '✓ ' : ''}{eq}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <input value={notifyEventEditModal.extraEquip} onChange={e => setNotifyEventEditModal(p => ({ ...p, extraEquip: e.target.value }))} placeholder="輸入自訂器材（可直接按儲存加入）" className="flex-1 p-2 border border-slate-200 rounded-xl" />
                     <button
-                      key={eq}
                       type="button"
-                      onClick={() => setNotifyEventEditModal(p => {
-                        const cur = p.equipments || [];
-                        if (eq === '無須器材') return { ...p, equipments: active ? [] : ['無須器材'] };
-                        const cleaned = cur.filter(x => x !== '無須器材');
-                        return { ...p, equipments: active ? cleaned.filter(x => x !== eq) : [...cleaned, eq] };
-                      })}
-                      className={`px-2.5 py-1 rounded-lg border font-bold ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}`}
+                      onClick={() => {
+                        const tokens = String(notifyEventEditModal.extraEquip || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+                        if (!tokens.length) return;
+                        setNotifyEventEditModal(p => ({
+                          ...p,
+                          equipments: Array.from(new Set([...(p.equipments || []).filter(x => x !== '無須器材'), ...tokens])),
+                          extraEquip: ''
+                        }));
+                      }}
+                      className="px-3 py-2 bg-slate-900 text-white rounded-xl font-bold shrink-0"
                     >
-                      {active ? '✓ ' : ''}{eq}
+                      + 加入
                     </button>
-                  );
-                })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">課程備註（選填）</label>
+                  <input value={notifyEventEditModal.note} onChange={e => setNotifyEventEditModal(p => ({ ...p, note: e.target.value }))} placeholder="備註說明..." className="w-full p-2.5 border border-slate-200 rounded-xl" />
+                </div>
+
+                {canSaveAsDefault && (
+                  <label className="flex items-start gap-2 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-indigo-900 font-bold cursor-pointer">
+                    <input type="checkbox" checked={Boolean(notifyEventEditModal.saveAsDefault)} onChange={e => setNotifyEventEditModal(p => ({ ...p, saveAsDefault: e.target.checked }))} className="accent-indigo-600 mt-0.5 shrink-0" />
+                    <span className="text-[11px] leading-relaxed">{defaultCheckboxLabel}</span>
+                  </label>
+                )}
               </div>
-              <div className="flex gap-2">
-                <input
-                  value={notifyEventEditModal.extraEquip}
-                  onChange={e => setNotifyEventEditModal({ ...notifyEventEditModal, extraEquip: e.target.value })}
-                  placeholder="輸入其他器材（按儲存自動加入並納入貼心攜帶）"
-                  className="flex-1 p-2 border border-slate-200 rounded-xl"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const tokens = String(notifyEventEditModal.extraEquip || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
-                    if (!tokens.length) return;
-                    setNotifyEventEditModal(p => ({
-                      ...p,
-                      equipments: Array.from(new Set([...(p.equipments || []).filter(x => x !== '無須器材'), ...tokens])),
-                      extraEquip: ''
-                    }));
-                  }}
-                  className="px-3 py-2 bg-slate-900 text-white rounded-xl font-bold shrink-0"
-                >
-                  + 加入
-                </button>
+
+              <div className="flex gap-2 pt-1">
+                <button type="button" onClick={() => setNotifyEventEditModal(prev => ({ ...prev, isOpen: false, event: null }))} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-600">取消</button>
+                <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">儲存並刷新預覽</button>
               </div>
-            </div>
+            </form>
+          </div>
+        );
+      })()}
 
-            <div>
-              <label className="font-semibold text-slate-600 block mb-1">內部備註</label>
-              <input value={notifyEventEditModal.note} onChange={e => setNotifyEventEditModal({ ...notifyEventEditModal, note: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl" />
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setNotifyEventEditModal({ isOpen: false, event: null, displayTime: '', courseTopic: '', equipments: [], extraEquip: '', note: '' })} className="flex-1 py-2.5 bg-slate-100 rounded-xl font-bold text-slate-600">取消</button>
-              <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl font-bold">儲存並更新文案</button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Modal 17: 通用提示、確認與複製預覽對話框 */}
+      {/* Modal 17: 通用提示、確認與安全複製文字預覽對話框 */}
       {dialog.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 z-[200] p-4 backdrop-blur-sm">
           <div className="bg-white p-6 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 space-y-4">
